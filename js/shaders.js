@@ -1,0 +1,210 @@
+import { W, H, GX, GY } from './sim/config.js';
+
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+const float WW = ${W}.0, HH = ${H}.0; const vec2 GRID = vec2(${GX}.0, ${GY}.0);
+`;
+const NOISE = `
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+`;
+
+export const seaVS = HEAD + `void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0, 1); }`;
+
+export const seaFS = HEAD + NOISE + `
+uniform vec2 uView; uniform vec3 uCam; uniform float uTime, uDay, uPx; uniform int uMode;
+uniform sampler2D uA, uB, uFloor; uniform vec3 uVents[3];
+out vec4 o;
+float floorAt(float x) {
+  float f = fract(x / WW) * 640.0; int i = int(f);
+  return mix(texelFetch(uFloor, ivec2(i, 0), 0).r, texelFetch(uFloor, ivec2((i + 1) % 640, 0), 0).r, fract(f));
+}
+vec3 ramp(float v, vec3 c) { return mix(vec3(0.015, 0.035, 0.045), c, v) + smoothstep(0.75, 1.0, v) * 0.18; }
+// Tiny drifting specks: the dead matter actually present in that patch of water.
+float specks(vec2 p, float size, float amount, float t) {
+  p += vec2(t * 2.0, -t * 3.2); vec2 c = floor(p / size), f = p / size - c; float h = hash(c);
+  if (h > amount) return 0.0;
+  vec2 at = 0.2 + 0.6 * vec2(hash(c + 3.7), hash(c + 9.1)) + 0.1 * vec2(sin(t * 0.7 + h * 40.0), cos(t * 0.6 + h * 70.0));
+  float d = length(f - at) * size, r = 0.35 + 0.8 * hash(c + 5.5);
+  return smoothstep(r + uPx, r - uPx * 0.3, d) * (0.35 + 0.65 * hash(c + 1.3));
+}
+void main() {
+  vec2 s = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+  vec2 w = uCam.xy + (s - uView * 0.5) / uCam.z;
+  float fl = floorAt(w.x);
+  float wave = sin(w.x * 0.045 + uTime * 0.9) * 1.6 + sin(w.x * 0.021 - uTime * 0.6) * 2.2 + sin(w.x * 0.11 + uTime * 1.7) * 0.5;
+  vec2 uv = vec2(w.x / WW, w.y / HH);
+  vec4 a = texture(uA, uv), b = texture(uB, uv);
+  vec3 L = a.rgb * a.rgb;
+  float temp = a.a * 1.1, org = b.r * b.r * 3.0, sul = b.g * b.g * 12.0, mnr = b.b * b.b * 2.0;
+  float day = uDay;
+  vec3 c;
+  if (uMode > 0) {
+    // Measured maps: one hue each, brighter means more.
+    if (uMode == 1) c = ramp(dot(L, vec3(0.333)) , vec3(0.95, 0.86, 0.48));
+    else if (uMode == 2) c = ramp(clamp(b.r, 0.0, 1.0), vec3(0.93, 0.42, 0.62));
+    else if (uMode == 3) c = ramp(clamp(b.b * 1.05, 0.0, 1.0), vec3(0.45, 0.72, 0.98));
+    else if (uMode == 4) c = ramp(clamp(b.g * 1.5, 0.0, 1.0), vec3(0.95, 0.72, 0.22));
+    else c = ramp(clamp(temp, 0.0, 1.0), vec3(0.96, 0.44, 0.28));
+    if (w.y > fl) c = vec3(0.055, 0.062, 0.064) + 0.02 * noise(w * 0.05);
+    if (w.y < wave) c = vec3(0.02, 0.03, 0.035);
+    c = mix(c, vec3(0.5, 0.6, 0.6), 0.35 * smoothstep(1.6 / uCam.z + 0.2, 0.0, abs(w.y - fl)));
+    o = vec4(c, 1); return;
+  }
+  // Water glows with whatever light really reaches it.
+  float shafts = 0.0;
+  if (w.y > 0.0) {
+    float q = w.x + w.y * 0.32;
+    shafts = fbm(vec2(q * 0.017, uTime * 0.05)) * fbm(vec2(q * 0.041 + 9.0, uTime * 0.08));
+    shafts = smoothstep(0.16, 0.42, shafts) * exp(-w.y / 330.0) * day;
+  }
+  vec3 lit = L * vec3(0.10, 0.60, 0.44) * mix(0.12, 1.0, day);
+  c = vec3(0.004, 0.020, 0.030) + lit * vec3(0.72, 0.74, 0.86) + vec3(0.13, 0.27, 0.22) * shafts * (0.4 + L.g);
+  c += vec3(0.02, 0.045, 0.07) * (1.0 - day) * exp(-w.y / 260.0);
+  float murk = fbm(w * 0.011 + vec2(uTime * 0.012, -uTime * 0.02));
+  c *= 0.86 + 0.28 * murk;
+  // Vents: heat glow and sulfide smoke, from the real temperature and chemistry.
+  float smoke = fbm(vec2(w.x * 0.045, w.y * 0.03 + uTime * 0.42) + 1.6 * fbm(w * 0.02 + vec2(0.0, uTime * 0.2)));
+  float plume = smoothstep(0.25, 3.2, sul);
+  c = mix(c, vec3(0.30, 0.235, 0.085), plume * (0.16 + 0.75 * smoothstep(0.3, 0.75, smoke)) * 0.72);
+  c += vec3(0.42, 0.115, 0.02) * pow(max(0.0, temp - 0.3), 2.0) * 0.75;
+  if (w.y > wave && w.y < fl) {
+    float am = clamp(org * 0.5, 0.0, 0.85);
+    float sp = specks(w, 9.0, am, uTime) * smoothstep(0.5, 1.6, uCam.z) + specks(w + 31.0, 21.0, am, uTime * 0.7);
+    c += vec3(0.50, 0.44, 0.36) * sp * (0.16 + 0.45 * dot(L, vec3(0.333)) * day) ;
+  }
+  if (w.y > fl - 0.5) {
+    float d = w.y - fl, grain = fbm(w * 0.055), strata = fbm(vec2(w.x * 0.006, (w.y + 26.0 * fbm(w * 0.01)) * 0.06));
+    vec3 rock = mix(vec3(0.062, 0.068, 0.076), vec3(0.200, 0.172, 0.148), grain * 0.50 + strata * 0.55);
+    rock *= 0.55 + 0.45 * exp(-d / 90.0);
+    rock *= 0.80 + 0.45 * smoothstep(0.46, 0.60, noise(vec2(w.x * 0.020, (w.y + 40.0 * noise(w * 0.008)) * 0.11)));
+    vec3 sun = L * vec3(0.7, 1.15, 1.0) * mix(0.15, 1.0, day);
+    vec3 r = rock * (0.62 + 2.6 * sun * exp(-d / 34.0));
+    r += vec3(0.17, 0.15, 0.12) * exp(-d / 3.2) * (0.16 + 1.2 * dot(sun, vec3(0.4))) * (0.6 + 0.6 * noise(w * 0.5)); // sediment lip
+    for (int i = 0; i < 3; i++) {
+      float dx = w.x - uVents[i].x; dx -= WW * floor(dx / WW + 0.5);
+      float g = exp(-dx * dx / 260.0) * exp(-max(0.0, w.y - uVents[i].y) / 26.0);
+      r += vec3(1.0, 0.30, 0.05) * g * (0.45 + 0.35 * noise(vec2(w.x * 0.35, w.y * 0.22 - uTime * 0.9))) * smoothstep(0.32, 0.62, noise(w * vec2(0.42, 0.13)) + g * 0.28);
+    }
+    c = mix(c, r, smoothstep(-0.5, 0.5 + uPx, d));
+  }
+  if (w.y < wave + 1.0) {
+    // The young Earth's air: thick methane haze, no blue sky yet.
+    float h = clamp(-w.y / 90.0, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.80, 0.56, 0.36), vec3(0.42, 0.30, 0.27), h) * (0.75 + 0.35 * fbm(vec2(w.x * 0.008 + uTime * 0.01, w.y * 0.03)));
+    sky = mix(vec3(0.030, 0.034, 0.050), sky, smoothstep(0.0, 0.9, day));
+    c = mix(c, sky, smoothstep(1.0, -uPx - 0.4, w.y - wave));
+  }
+  c += vec3(0.35, 0.42, 0.36) * exp(-abs(w.y - wave) / (0.7 + uPx)) * (0.15 + 0.6 * day);
+  c += (hash(gl_FragCoord.xy * 0.013 + fract(uTime)) - 0.5) / 255.0; // hides banding in the deep
+  o = vec4(c, 1);
+}`;
+
+export const cellVS = HEAD + `
+layout(location=0) in vec4 aPos;   // x, y, angle, radius
+layout(location=1) in vec4 aForm;  // elongation, division progress, health (-1 = dead), random seed
+layout(location=2) in vec4 aTint;  // rgb, highlight
+layout(location=3) in vec4 aParts; // pigment, sulfur, enzymes, reserves
+layout(location=4) in vec4 aMore;  // gas, wall, light here, -
+uniform vec2 uView; uniform vec3 uCam;
+out vec2 vP; flat out vec4 vForm, vTint, vParts, vMore; flat out vec3 vDim; out float vPx;
+void main() {
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  float r = max(aPos.w, 1.15 / uCam.z), se = sqrt(aForm.x), g = smoothstep(0.35, 1.0, aForm.y);
+  float a = r * se * mix(1.0, 1.43, g), b = r / se * mix(1.0, 0.72, g);
+  float pad = 2.0 + r * 0.35 + 2.0 / uCam.z;
+  vP = q * (vec2(a, b) + pad);
+  float ca = cos(aPos.z), sa = sin(aPos.z);
+  vec2 w = aPos.xy + vec2(vP.x * ca - vP.y * sa, vP.x * sa + vP.y * ca);
+  vec2 s = (w - uCam.xy) * uCam.z / uView * 2.0;
+  gl_Position = vec4(s.x, -s.y, 0, 1);
+  vForm = aForm; vTint = aTint; vParts = aParts; vMore = aMore; vDim = vec3(a, b, g); vPx = 1.0 / uCam.z;
+}`;
+
+export const cellFS = HEAD + NOISE + `
+in vec2 vP; flat in vec4 vForm, vTint, vParts, vMore; flat in vec3 vDim; in float vPx;
+uniform float uTime, uGlow;
+out vec4 o;
+// Scattered blobs inside the cell: x = coverage, y = highlight.
+vec2 grains(vec2 p, float size, float amount, float seed) {
+  vec2 c = floor(p / size), best = vec2(0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = c + vec2(i, j); float h = hash(g + seed);
+    if (h > amount) continue;
+    vec2 at = (g + 0.25 + 0.5 * vec2(hash(g + seed + 2.1), hash(g + seed + 7.7))) * size;
+    float r = size * (0.24 + 0.20 * hash(g + seed + 4.4)), d = length(p - at);
+    best = max(best, vec2(smoothstep(r + vPx * 0.7, r - vPx * 0.7, d), smoothstep(r * 0.55, 0.0, length(p - at + r * 0.3))));
+  }
+  return best;
+}
+void main() {
+  float a = vDim.x, b = vDim.y, g = vDim.z, seed = vForm.w * 61.0; bool dead = vForm.z < 0.0;
+  vec2 p = vP;
+  float detail = smoothstep(3.0, 8.0, b / vPx);
+  float ang = atan(p.y * a, p.x * b), soft = (1.0 - 0.75 * vMore.y) * b * 0.055;
+  float wob = soft * (sin(ang * 3.0 + uTime * 1.3 + seed) + 0.7 * sin(ang * 5.0 - uTime * 0.9 + seed * 2.0));
+  if (dead) wob = b * 0.16 * (noise(vec2(ang * 1.7 + seed, seed)) - 0.5) * 2.0;
+  float w = b * (1.0 - 0.80 * smoothstep(0.35, 1.0, g) * exp(-pow(p.x / (b * 0.55), 2.0)));
+  vec2 k = vec2(max(abs(p.x) - (a - b), 0.0), p.y);
+  float d = length(k) - w + wob;                       // < 0 inside
+  float edge = smoothstep(vPx * 0.8, -vPx * 0.8, d);
+  float halo = 0.0;
+  vec3 tint = vTint.rgb; float light = vMore.z;
+  if (vTint.a > 1.5) halo = smoothstep(vPx * 1.4, 0.0, abs(d - 2.0 - vPx * 2.5)) ;
+  if (edge < 0.003 && halo < 0.003) discard;
+  float depth = clamp(-d / b, 0.0, 1.0);               // 0 at the membrane, 1 at the middle
+  vec3 body = tint * (0.40 + 0.34 * depth), c = body; float alpha = 0.80;
+  if (detail > 0.0 && !dead) {
+    vec3 x = body * (0.90 + 0.22 * noise(p * 0.9 / max(0.35, b * 0.10) + seed));
+    // Pigment membranes, stacked under the skin where light arrives.
+    float bands = 0.5 + 0.5 * sin(depth * 26.0 + 1.2 * noise(p * 0.7 + seed));
+    x = mix(x, tint * 1.22, vParts.x * bands * smoothstep(0.62, 0.12, depth) * 0.75);
+    vec2 e = grains(p + 3.0, b * 0.46, vParts.z * 0.75, seed + 11.0);
+    x = mix(x, vec3(0.62, 0.20, 0.36), e.x * 0.62) ;
+    vec2 s = grains(p, b * 0.36, vParts.y * 0.80, seed + 23.0);
+    x = mix(x, vec3(0.98, 0.84, 0.36), s.x * 0.85) + s.y * vec3(0.5, 0.45, 0.25) * step(0.01, vParts.y);
+    vec2 r = grains(p - 5.0, b * 0.30, vParts.w * 0.85, seed + 37.0);
+    x = mix(x, vec3(0.95, 0.96, 0.92), r.x * 0.80);
+    vec2 v = grains(p * vec2(0.6, 1.3), b * 0.42, vMore.x * 0.85, seed + 53.0);
+    x = mix(x, tint * 0.35 + 0.62, v.x * 0.55);
+    // DNA: one tangled loop, pulled into two before the cell splits.
+    vec2 n = vec2(abs(p.x) - a * 0.46 * smoothstep(0.05, 0.6, g), p.y);
+    float nd = length(n * vec2(0.8, 1.15)) + b * 0.16 * (noise(p * 2.6 / (b * 0.32) + seed) - 0.5) * 2.0;
+    float nuc = smoothstep(b * 0.40, b * 0.26, nd);
+    x = mix(x, vec3(0.86, 0.90, 0.96), nuc * (0.24 + 0.30 * noise(p * 6.0 / (b * 0.32) + seed)));
+    c = mix(c, x, detail); 
+  }
+  float rimW = max(vPx * 1.1, b * 0.075);
+  float rim = smoothstep(-rimW * 1.9, -rimW * 0.35, d);
+  c = mix(c, tint * 1.08 + 0.13, rim * (0.75 + 0.2 * detail)); alpha = mix(alpha, 0.96, rim);
+  if (vMore.y > 0.06) { // cell wall: a second, paler skin
+    float wallW = b * 0.16 * vMore.y; c = mix(c, vec3(0.80, 0.82, 0.76), smoothstep(-wallW - vPx, -wallW + vPx * 0.3, d) * 0.55 * detail);
+  }
+  if (dead) { c = mix(vec3(0.34, 0.29, 0.24), tint * 0.5, 0.35) * (0.75 + 0.5 * noise(p * 0.7 + seed)); alpha = 0.42; }
+  else c = mix(vec3(dot(c, vec3(0.35))), c, 0.45 + 0.55 * smoothstep(0.0, 0.5, vForm.z)); // ailing cells grey out
+  c *= mix(light, 1.0, uGlow);
+  if (vTint.a < 0.5) { c = mix(c, vec3(0.05, 0.09, 0.10), 0.72); alpha *= 0.55; }
+  c = mix(c, vec3(1.0, 0.97, 0.85), clamp(halo, 0.0, 1.0)); alpha = max(alpha * edge, halo);
+  o = vec4(c * alpha, alpha);
+}`;
+
+export const tailVS = HEAD + `
+layout(location=0) in vec4 aRoot;  // x, y, direction, length
+layout(location=1) in vec4 aBeat;  // width, beat speed, phase, fade
+layout(location=2) in vec4 aTint;
+uniform vec2 uView; uniform vec3 uCam; uniform float uTime;
+out vec4 vC; out float vS;
+void main() {
+  float s = float(gl_VertexID >> 1) / 15.0, side = float(gl_VertexID & 1) * 2.0 - 1.0, L = aRoot.w;
+  float k = 11.0, ph = s * k - uTime * aBeat.y + aBeat.z, amp = L * 0.085 * smoothstep(0.0, 0.3, s);
+  float y = amp * sin(ph), dy = amp * k * cos(ph) / L;
+  vec2 n = normalize(vec2(-dy, 1.0));
+  float wd = max(aBeat.x * (1.0 - 0.65 * s), 0.55 / uCam.z);
+  vec2 p = vec2(s * L, y) + n * side * wd;
+  float ca = cos(aRoot.z), sa = sin(aRoot.z);
+  vec2 q = (aRoot.xy + vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca) - uCam.xy) * uCam.z / uView * 2.0;
+  gl_Position = vec4(q.x, -q.y, 0, 1); vC = vec4(aTint.rgb, aTint.a * aBeat.w); vS = s;
+}`;
+export const tailFS = HEAD + `in vec4 vC; in float vS; out vec4 o; void main() { float a = vC.a * (1.0 - 0.55 * vS); o = vec4(vC.rgb * a, a); }`;

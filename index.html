@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Evolution</title>
+<meta name="description" content="An ocean where life evolves from a single kind of cell. No scripted species.">
+<meta name="theme-color" content="#0b1a1c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1a1c'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='7.5' transform='rotate(-28 16 16)' fill='%2300a888'/%3E%3Ccircle cx='18' cy='15' r='3.2' fill='%23eef4f0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="sea" aria-label="The ocean. Drag to look around, scroll or pinch to zoom, tap a cell to inspect it."></canvas>
+
+<div id="status" role="status">
+  <div class="big"><span id="s-gen">Generation 0</span></div>
+  <div class="small"><span id="s-pop">0 cells</span><span id="s-spp">0 species</span><span id="s-day">Day 1</span></div>
+</div>
+
+<aside id="panel" aria-label="What is happening">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="species" aria-selected="true">Species</button>
+    <button role="tab" data-tab="firsts" aria-selected="false">Firsts</button>
+    <button role="tab" data-tab="trends" aria-selected="false">Trends</button>
+    <button role="tab" data-tab="cell" aria-selected="false" hidden>Cell</button>
+    <button class="close" id="panel-close" aria-label="Hide panel"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </div>
+  <div class="page" data-page="species"></div>
+  <div class="page" data-page="firsts" hidden></div>
+  <div class="page" data-page="trends" hidden></div>
+  <div class="page" data-page="cell" hidden></div>
+</aside>
+
+<div id="note" hidden><p></p><button></button></div>
+
+<div id="bar">
+  <button id="play" class="icon" aria-label="Pause"><svg viewBox="0 0 16 16"><path class="pause" d="M5 3v10M11 3v10"/><path class="go" d="M4.5 2.8v10.4L13 8z"/></svg></button>
+  <div class="seg" role="group" aria-label="Speed">
+    <button data-speed="1" aria-pressed="true">1×</button><button data-speed="4" aria-pressed="false">4×</button><button data-speed="16" aria-pressed="false">16×</button><button data-speed="max" aria-pressed="false">Max</button>
+  </div>
+  <label class="pick"><span>View</span>
+    <select id="view">
+      <option value="0">Natural</option><option value="1">Light</option><option value="2">Dead matter</option><option value="3">Minerals</option><option value="4">Sulfide</option><option value="5">Heat</option>
+    </select>
+  </label>
+  <button id="fit">Whole ocean</button>
+  <button id="fresh">New world</button>
+  <button id="panel-open">Details</button>
+</div>
+
+<dialog id="new">
+  <form method="dialog">
+    <h2>Start a new world</h2>
+    <p>Each seed grows a different sea floor and a different history. The same seed always plays out the same way.</p>
+    <label>Seed <input id="seed" inputmode="numeric" pattern="[0-9]{1,9}" maxlength="9" autocomplete="off" required></label>
+    <div class="row"><button type="button" id="dice">Pick another</button><span></span><button type="button" id="cancel">Cancel</button><button value="go" class="main">Start</button></div>
+  </form>
+</dialog>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

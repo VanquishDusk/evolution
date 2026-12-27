@@ -1,0 +1,13 @@
+{
+  "name": "evolution",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A 2D ocean where life evolves from one cell. No scripted species.",
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.js",
+    "test": "node --test tests/*.test.js",
+    "headless": "node tools/headless.js",
+    "experiment": "node tools/experiment.js"
+  }
+}
