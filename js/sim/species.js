@@ -69,7 +69,8 @@ export class SpeciesBook {
       if (t.depth > 800) facts.push('profunda', 'abyssalis'); if (t.depth < 160) facts.push('superna', 'litoralis');
       if (t.density > 0.02) facts.push('fluitans'); if (t.density < -0.02) facts.push('ponderosa');
       if (t.wall > 0.6) facts.push('robusta', 'loricata');
-      if (t.live === 0) facts.push('lucida', 'solaris'); if (t.live === 1) facts.push('sulfurea', 'fumaria'); if (t.live === 2) facts.push('vorax', 'edax');
+      if (t.live === 0) facts.push('lucida', 'solaris'); if (t.live === 1) facts.push('sulfurea', 'fumaria'); if (t.live === 2) facts.push('necans', 'fossor'); if (t.live === 3) facts.push('vorax', 'edax', 'rapax');
+      if (t.rounds > 0.5) facts.push('socialis', 'catenata'); if (t.fork > 1.5) facts.push('ramosa'); if (t.muscle > 0.15) facts.push('flexilis', 'vermis'); if (t.grip > 0.5) facts.push('radicata');
     }
     for (let i = 0; i < 40; i++) {
       s.genus = keep ? a.genus : pick(START) + pick(MID) + pick(END);

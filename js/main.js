@@ -3,7 +3,7 @@ import { Renderer } from './render.js';
 import { Panels } from './ui.js';
 import { MAX_CELLS, W, H } from './sim/config.js';
 
-const STRIDE = 28; // must match js/worker.js
+const STRIDE = 36; // must match js/worker.js
 const $ = (s) => document.querySelector(s);
 const canvas = $('#sea'), cam = new Camera();
 
@@ -35,6 +35,7 @@ const ui = new Panels({
     for (let i = 0; i < frame.n; i++) { const o = i * STRIDE; if (frame.i32[o + 2] !== id || frame.f[o + 11] < 0) continue; const d = Camera.wrap(frame.f[o + 3] - cam.x) ** 2 + (frame.f[o + 4] - cam.y) ** 2; if (d < bd) { bd = d; best = o; } }
     if (best >= 0) { cam.follow = -1; ui.following(false); cam.goto(frame.f[best + 3], frame.f[best + 4], Math.max(cam.tz, 1.6)); }
   },
+  pick(id) { select(id); },
   follow() { cam.follow = cam.follow < 0 ? selected : -1; ui.following(cam.follow >= 0); },
 });
 
@@ -67,6 +68,7 @@ worker.onmessage = ({ data: m }) => {
     worldInfo = m; renderer.setWorld(m.floor, m.vents);
     const v = m.vents[0]; cam.jump(v.x, v.y - 70, Math.max(cam.minZoom, Math.min(cam.w, cam.h * 1.5) / 420));
   } else if (m.t === 'fields') renderer.setFields(m.data);
+  else if (m.t === 'body') ui.body(m);
   else if (m.t === 'info') {
     ui.info(m);
     if (m.census.pop === 0 && !ended) { ended = true; note('Life has gone extinct in this world.', 'New world', () => start(randomSeed())); }
@@ -178,5 +180,5 @@ for (let i = 0; i < 3; i++) { const b = new ArrayBuffer(400 * STRIDE * 4); worke
 const asked = parseInt(new URLSearchParams(location.search).get('seed'), 10);
 start(asked > 0 && asked < 1e9 ? asked : randomSeed());
 setSpeed(1);
-note('Every cell here descends from one kind. Tap a cell to read its DNA, or speed up time to watch life change.', 'Got it');
+note('Everything here descends from one kind of cell. Tap any cell to read its DNA, or speed up time to watch life change.', 'Got it');
 requestAnimationFrame(tick);

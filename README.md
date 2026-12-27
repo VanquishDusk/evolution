@@ -2,7 +2,7 @@
 
 A 2D ocean where life evolves from one kind of cell. Nothing is scripted: there is no list of species, no goal and no fitness score. Cells take in energy, copy their DNA with mistakes, and die. Everything else follows from that.
 
-This is **stage 1: single cells**. Bodies, brains, predators and climate are not in yet.
+This is **stage 2: bodies, nerves and predators**. A changing atmosphere, climate, a family tree and fossils are not in yet.
 
 ## See it
 
@@ -14,7 +14,7 @@ To run it on your own computer (needs Node 18 or newer):
 npm start          # http://localhost:8080
 ```
 
-- **Drag** to look around, **scroll or pinch** to zoom, **tap a cell** to follow it and read its DNA.
+- **Drag** to look around, **scroll or pinch** to zoom, **tap a cell** to follow it, read its DNA and see the body it belongs to, with its nerve signals live.
 - **1× / 4× / 16× / Max** set the speed. 1× is for watching lives, 16× and Max are for watching evolution.
 - **View** shows what the cells are dealing with: light, dead matter, minerals, sulfide, heat.
 - **New world** takes a seed. The same seed always replays the same history.
@@ -30,20 +30,30 @@ npm start          # http://localhost:8080
 
 **Movement.** At this scale there is no momentum, so a cell stops when it stops pushing. Swimmers steer as *E. coli* does, by turning less when things are improving.
 
-**The first cell** lives on vent sulfide. It cannot use light, swim or sense anything.
+**Predators.** Some proteins let a cell swallow smaller living cells, slowly digest them and lose part of the meal to the water. Cells never eat their own clone.
+
+**Bodies.** Glue proteins keep daughter cells attached. A body grows from one founder cell by rules in its DNA: how many rounds of division, at what angle, how it branches. Switch genes turn other genes on or off depending on where a cell sits, so cells with the same DNA can do different jobs. Bodies share food and let go of buds as young.
+
+**Muscles and nerves.** Muscle bends the joint between two cells. Nerve signals pass from cell to cell with a delay, which sets the rhythm of the stroke, and link the senses to steering. No swimming motion is programmed in: the pull of the water on every cell is added up each tick, and the body goes where that takes it. As in real water at this scale, a body with a single joint gets nowhere, and a longer one can travel.
+
+**The first cell** lives on vent sulfide. It cannot use light, swim, hunt, stick together or sense anything.
 
 **Species** are labels drawn around clusters of similar cells. The simulation never uses them.
 
 ## Is it really evolving?
 
-`node tools/experiment.js 40000 1 2 4 6` lets four worlds evolve, then races random survivors against the original cell in a fresh ocean with mutation off. Evolved cells won 38 of 40 races. The first cell against itself should score 50%; at the vents it scored 40 to 53%, and scattered across the whole ocean, where few survive, 20 to 48%.
+`node tools/experiment.js 40000 1 2 4 6` lets four worlds evolve, then races random survivors against the original cell in a fresh ocean with mutation off. Evolved cells won 38 of 40 races. The first cell against itself should score 50%, and it scored 43 to 58%.
+
+What appears differs from world to world. In four worlds run for 180,000 ticks, bodies held 49 to 66% of all cells by the end, mostly 2 or 3 cells each and up to about 10. Muscle stayed rare, and nervous systems came and went without ever taking over.
 
 ## What is simplified
 
 - Size and time are squeezed: cells are huge next to the ocean, and mutation rates are far higher than in nature.
 - The kinds of protein are fixed. Evolution decides which ones a cell has, how many and how they are tuned, but it cannot invent a kind that is not in the code.
 - The first cell is given. The origin of life itself is not simulated.
-- Reproduction is by splitting only, with no gene swapping.
+- Reproduction is by splitting and budding only, with no gene swapping.
+- Growing a body copies DNA without mistakes. Mutations enter when a new individual sets off, so there is no cancer.
+- A body has at most 48 cells, and its cells may overlap on screen.
 
 ## Files
 

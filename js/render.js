@@ -1,20 +1,20 @@
 // Draws the ocean and every visible cell. Each cell's look is read off its body:
 // pigments, sulfur grains, reserves, gas, wall and flagella are only there if its genes built them.
-import { W, H, CELL, GX, GY } from './sim/config.js';
+import { W, H, CELL, GX, GY, MAX_CELLS } from './sim/config.js';
 import { FLOOR_SAMPLES } from './sim/environment.js';
 import { Camera } from './camera.js';
-import { seaVS, seaFS, cellVS, cellFS, tailVS, tailFS } from './shaders.js';
+import { seaVS, seaFS, cellVS, cellFS, tailVS, tailFS, joinVS, joinFS } from './shaders.js';
 
-const CELL_F = 20, TAIL_F = 12;
+const CELL_F = 28, TAIL_F = 12, JOIN_F = 16;
 
 export class Renderer {
   constructor(canvas) {
     const gl = (this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' }));
     if (!gl) throw new Error('webgl2');
     this.canvas = canvas; this.scale = 1;
-    this.sea = this.program(seaVS, seaFS); this.cell = this.program(cellVS, cellFS); this.tail = this.program(tailVS, tailFS);
+    this.sea = this.program(seaVS, seaFS); this.cell = this.program(cellVS, cellFS); this.tail = this.program(tailVS, tailFS); this.join = this.program(joinVS, joinFS); this.where = new Int32Array(MAX_CELLS);
     this.empty = gl.createVertexArray();
-    this.cells = this.instances(CELL_F); this.tails = this.instances(TAIL_F);
+    this.cells = this.instances(CELL_F); this.tails = this.instances(TAIL_F); this.joins = this.instances(JOIN_F);
     this.texA = this.texture(); this.texB = this.texture(); this.texFloor = this.texture();
     this.light = null; this.ready = false;
   }
@@ -93,6 +93,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE3); // keep later uploads from disturbing bound units
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (this.tails.n) { use(this.tail); this.flush(this.tails, 32); }
+    if (this.joins.n) { use(this.join); this.flush(this.joins, 4); }
     u = use(this.cell); gl.uniform1f(u.uGlow, mode > 0 ? 1 : 0); this.flush(this.cells, 4);
     gl.bindVertexArray(null);
   }
@@ -111,12 +112,13 @@ export class Renderer {
   }
 
   collect(cam, frame, day, selected, species, mode) {
-    const { cells, tails } = this;
-    cells.n = tails.n = 0;
+    const { cells, tails, joins, where } = this;
+    cells.n = tails.n = joins.n = 0;
     if (!frame) return;
     const { n, stride, f, i32, px, py, pa } = frame, hw = cam.w / 2 / cam.zoom + 40, hh = cam.h / 2 / cam.zoom + 40, showTails = cam.zoom > 0.42;
     this.room(cells, n);
     const focus = species >= 0;
+    where.fill(-1); for (let i = 0; i < n; i++) where[i32[i * stride + 1]] = i;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
       const o = i * stride, dead = f[o + 11] < 0;
       if ((pass === 0) !== dead) continue;             // the dead drift behind the living
@@ -129,7 +131,15 @@ export class Renderer {
       d[k + 4] = el; d[k + 5] = dead ? 0 : f[o + 12]; d[k + 6] = f[o + 11]; d[k + 7] = seed;
       d[k + 8] = f[o + 8]; d[k + 9] = f[o + 9]; d[k + 10] = f[o + 10]; d[k + 11] = mark;
       d[k + 12] = f[o + 13]; d[k + 13] = f[o + 14]; d[k + 14] = f[o + 15]; d[k + 15] = f[o + 16];
-      d[k + 16] = f[o + 17]; d[k + 17] = f[o + 18]; d[k + 18] = light; d[k + 19] = 0;
+      d[k + 16] = f[o + 17]; d[k + 17] = f[o + 18]; d[k + 18] = light; d[k + 19] = f[o + 35];
+      d[k + 20] = f[o + 29]; d[k + 21] = f[o + 30]; d[k + 22] = f[o + 31]; d[k + 23] = f[o + 32]; d[k + 24] = f[o + 33]; d[k + 25] = f[o + 34];
+      const up = dead ? -1 : i32[o + 28], pi = up >= 0 ? where[up] : -1;
+      if (pi >= 0 && f[pi * stride + 11] >= 0) {
+        const j = this.room(joins, 1), q = joins.n++ * JOIN_F, po = pi * stride, X = x + Camera.wrap(px[pi] - px[i]);
+        j[q] = x; j[q + 1] = y; j[q + 2] = X; j[q + 3] = py[pi];
+        j[q + 4] = (r / Math.sqrt(el)) * 0.72; j[q + 5] = (f[po + 6] / Math.sqrt(f[po + 7])) * 0.72; j[q + 6] = mode > 0 ? 1 : light; j[q + 7] = mark ? 1 : 0.35;
+        for (let z = 0; z < 3; z++) { j[q + 8 + z] = f[o + 8 + z]; j[q + 12 + z] = f[po + 8 + z]; }
+      }
       const tn = f[o + 19];
       if (!showTails || dead || !tn) continue;
       const t = this.room(tails, tn), half = r * Math.sqrt(el), wide = r / Math.sqrt(el);

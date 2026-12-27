@@ -2,11 +2,11 @@
 import { World, ALIVE, DEAD } from './sim/world.js';
 import { GX, GY, TICKS_PER_SECOND } from './sim/config.js';
 
-export const STRIDE = 28;
+export const STRIDE = 36;
 const FRAME_MS = 30, INFO_MS = 250, FIELD_MS = 160, SLICE_MS = 22;
 
 let world = null, speed = 1, last = 0, owed = 0, selected = -1, epoch = 0;
-let buffers = [], lastFrame = 0, lastFrameTick = -1, lastInfo = 0, lastFields = 0, force = false;
+let buffers = [], lastFrame = 0, lastFrameTick = -1, lastInfo = 0, lastFields = 0, lastBody = 0, force = false;
 let rateTicks = 0, rateAt = 0, rate = 0, nextSample = 0;
 
 self.onmessage = ({ data }) => {
@@ -33,6 +33,10 @@ function loop() {
     if (now - rateAt > 1000) { rate = (rateTicks * 1000) / (now - rateAt); rateTicks = 0; rateAt = now; }
     if (now - lastFields > FIELD_MS && (speed > 0 || !lastFields)) { sendFields(); lastFields = now; }
     if ((world.tick !== lastFrameTick || force) && now - lastFrame >= FRAME_MS && buffers.length) { sendFrame(); lastFrame = now; force = false; }
+    if (selected >= 0 && speed > 0 && now - lastBody > 80) { // the body diagram shows signals live
+      const i = world.find(selected); lastBody = now;
+      if (i >= 0) postMessage({ t: 'body', epoch, id: selected, body: world.sketch(i) });
+    }
     if (now - lastInfo > INFO_MS && (speed > 0 || !lastInfo)) { sendInfo(); lastInfo = now; }
   }
   last = now;
@@ -59,6 +63,8 @@ function sendFrame() {
     f[o + 17] = Math.max(0, Math.min(1, b.density * 14)); f[o + 18] = b.wallEff;
     f[o + 19] = b.flagella.length;
     for (let k = 0; k < 4; k++) { const g = b.flagella[k]; f[o + 20 + k * 2] = g ? g.angle : 0; f[o + 21 + k * 2] = g ? g.power : 0; }
+    n32[o + 28] = w.up[i]; f[o + 29] = Math.min(1, b.nerve * 25); f[o + 30] = Math.min(1, Math.abs(b.muscleAmp) * 1.6); f[o + 31] = w.act[i];
+    f[o + 32] = b.eye; f[o + 33] = Math.min(1, b.mouth * 12); f[o + 34] = Math.min(1, w.gut[i] / (w.m[i] * 0.4 + 1e-6)); f[o + 35] = w.anchored[i];
     o += STRIDE; n++;
   }
   lastFrameTick = w.tick;

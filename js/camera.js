@@ -10,7 +10,8 @@ export class Camera {
 
   clamp() {
     this.tz = Math.min(14, Math.max(this.minZoom, this.tz));
-    const half = this.h / 2 / this.tz, lo = -SKY + half, hi = H + BED + this.lift / this.tz - half; // lift: room for a panel covering the bottom
+    const half = this.h / 2 / this.tz, lo = -SKY + half, room = this.tz > this.minZoom * 1.2 ? Math.max(this.lift, 150) : this.lift;
+    const hi = H + BED + room / this.tz - half; // room for the controls or panel covering the bottom
     this.ty = lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, this.ty));
   }
 

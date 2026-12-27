@@ -6,11 +6,13 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const svg = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const num = (v) => Math.round(v).toLocaleString('en-US');
 const rgb = (c) => `rgb(${c.map((v) => Math.round(Math.min(1, v * 1.08 + 0.04) * 255)).join(' ')})`;
-const LIVING = ['Lives on light', 'Lives on sulfide', 'Lives on dead matter'];
-const SOURCES = [['light', 'Light', 'var(--light)'], ['sulfide', 'Sulfide', 'var(--sulfide)'], ['dead', 'Dead matter', 'var(--dead)']];
+const LIVING = ['Lives on light', 'Lives on sulfide', 'Lives on dead matter', 'Hunts living cells'];
+const SOURCES = [['light', 'Light', 'var(--light)'], ['sulfide', 'Sulfide', 'var(--sulfide)'], ['dead', 'Dead matter', 'var(--dead)'], ['prey', 'Living prey', 'var(--prey)']];
 const day = (t) => Math.floor(t / P.dayLength) + 1;
 const TRENDS = [
   ['species', 'Species alive', (v) => num(v)],
+  ['share', 'Cells living in bodies, %', (v) => `${num(v)}%`],
+  ['largest', 'Cells in the largest body', (v) => num(v)],
   ['speed', 'Swimming speed', (v) => v.toFixed(2)],
   ['size', 'Mass when dividing', (v) => v.toFixed(2)],
   ['genome', 'DNA length, bases', (v) => num(v)],
@@ -55,6 +57,7 @@ export class Panels {
     $('#s-gen').textContent = `Generation ${num(c.gen)}`;
     $('#s-pop').textContent = `${num(c.pop)} ${c.pop === 1 ? 'cell' : 'cells'}`;
     $('#s-spp').textContent = `${m.species.total} species`;
+    $('#s-bod').textContent = c.bodies ? `${num(c.bodies)} ${c.bodies === 1 ? 'body' : 'bodies'}` : ''; $('#s-bod').hidden = !c.bodies;
     $('#s-day').textContent = `Day ${num(day(c.tick))}`;
     this.render();
   }
@@ -82,7 +85,7 @@ export class Panels {
         dot.style.background = rgb(s.color); name.textContent = s.name;
         r = { b, n, how }; this.speciesRows.set(s.id, r);
       }
-      r.n.textContent = num(s.pop); r.how.textContent = LIVING[s.live];
+      r.n.textContent = num(s.pop); r.how.textContent = LIVING[s.live] + (s.body >= 1.5 ? `, about ${num(s.body)} cells to a body` : '');
       r.b.setAttribute('aria-pressed', this.focus === s.id);
       if (this.spList.children[i] !== r.b) this.spList.insertBefore(r.b, this.spList.children[i] || null);
       seen.add(s.id);
@@ -97,7 +100,7 @@ export class Panels {
     this.firstCount = list.length;
     const ul = el('ol', { className: 'firsts' });
     for (const m of [...list].reverse()) ul.append(el('li', {}, el('b', { textContent: m.title }), el('time', { textContent: `Day ${num(day(m.tick))}` }), el('span', { textContent: m.detail })));
-    this.page('firsts').replaceChildren(el('p', { className: 'lead', textContent: 'Noticed when at least 25 living cells can do it. Nothing here is planned, and some worlds never get there.' }), ul);
+    this.page('firsts').replaceChildren(el('p', { className: 'lead', textContent: 'Most are noticed once at least 25 living cells can do it. Nothing here is planned, and some worlds never get there.' }), ul);
   }
 
   trends() {
@@ -106,8 +109,8 @@ export class Panels {
     const open = page.querySelector('details')?.open;
     const figs = [this.stack(h), ...TRENDS.map(([k, title, fmt]) => this.line(h, k, title, fmt))];
     const pick = Array.from({ length: Math.min(12, h.length) }, (_, i, a) => h[Math.round((i / (Math.min(12, h.length) - 1)) * (h.length - 1))]);
-    const table = el('table', {}, el('tr', {}, ...['Day', 'Light', 'Sulfide', 'Dead m.', 'Species', 'Speed', 'Mass'].map((t) => el('th', { textContent: t }))),
-      ...pick.map((c) => el('tr', {}, ...[num(day(c.tick)), num(c.light), num(c.sulfide), num(c.dead), c.species, c.speed.toFixed(2), c.size.toFixed(2)].map((t) => el('td', { textContent: t })))));
+    const table = el('table', {}, el('tr', {}, ...['Day', 'Light', 'Sulfide', 'Dead m.', 'Prey', 'Species', 'In bodies'].map((t) => el('th', { textContent: t }))),
+      ...pick.map((c) => el('tr', {}, ...[num(day(c.tick)), num(c.light), num(c.sulfide), num(c.dead), num(c.prey), c.species, `${num(c.share)}%`].map((t) => el('td', { textContent: t })))));
     page.replaceChildren(...figs, el('details', { open: !!open }, el('summary', { textContent: 'Show as a table' }), table));
   }
 
@@ -132,7 +135,7 @@ export class Panels {
       f.s.append(a); lines.push(l); up.forEach((v, i) => (base[i] = v));
     }
     f.s.append(...lines);
-    f.s.setAttribute('aria-label', 'Number of cells living on light, sulfide and dead matter over time');
+    f.s.setAttribute('aria-label', 'Number of cells living on light, sulfide, dead matter and living prey over time');
     const key = el('div', { className: 'key' }, ...SOURCES.map(([, n, c]) => { const s = el('span', { textContent: n }); s.style.setProperty('--c', c); return s; }));
     const fig = el('figure', {}, el('figcaption', {}, el('span', { textContent: 'What cells live on' })), key, f.s);
     this.hover(fig, f, h, 112, (c) => SOURCES.map(([k, n, col]) => [num(c[k]), n, col]));
@@ -184,8 +187,8 @@ export class Panels {
     c.income.forEach((v, i) => { u.split.children[i].style.setProperty('--v', Math.max(0, v)); u.split.children[i].hidden = v < 0.01; });
     u.income.textContent = SOURCES.map(([, n], i) => [c.income[i], n]).filter(([v]) => v >= 0.01).sort((a, b) => b[0] - a[0]).map(([v, n]) => `${pct(v)} ${n.toLowerCase()}`).join(', ') || 'Nothing yet';
     const warm = c.temp - c.topt;
-    const facts = { Generation: num(c.gen), Age: `${(c.age / P.dayLength).toFixed(1)} days`, 'Water here': Math.abs(warm) < 0.12 ? 'Comfortable' : warm > 0 ? 'Too warm' : 'Too cold', Swimming: c.speed < 0.02 ? 'Drifts' : `${c.speed.toFixed(2)} units a tick`,
-      Senses: c.speed < 0.02 || !c.senses.length ? 'None in use' : [...new Set(c.senses.map((s) => `${s.toward ? 'seeks' : 'avoids'} ${s.what}`))].join(', '), 'Mistakes per copy': c.mutation.toFixed(2), 'DNA unlike the first cell': pct(c.drift) };
+    const facts = { Generation: num(c.gen), Age: `${(c.age / P.dayLength).toFixed(1)} days`, 'Water here': Math.abs(warm) < 0.12 ? 'Comfortable' : warm > 0 ? 'Too warm' : 'Too cold', Swimming: c.anchored ? 'Holds on to rock' : c.speed < 0.02 ? 'Drifts' : `${c.speed.toFixed(2)} units a tick`,
+      Senses: (!c.body && c.speed < 0.02) || !c.senses.length ? 'None in use' : [...new Set(c.senses.map((s) => `${s.toward ? 'seeks' : 'avoids'} ${s.what}`))].join(', '), 'Mistakes per copy': c.mutation.toFixed(2), 'DNA unlike the first cell': pct(c.drift) };
     for (const k in facts) u.facts[k].textContent = facts[k];
   }
 
@@ -199,6 +202,7 @@ export class Panels {
     if (line.length) { u.line.append('Descended from '); line.slice(0, 4).forEach((n, i) => u.line.append(i ? ', then ' : '', el('em', { textContent: n }))); if (line.length > 4) u.line.append(` and ${line.length - 4} before that`); }
     else u.line.textContent = 'Still the founding species of this world.';
     const meters = ['energy', 'health', 'grow'].map((k) => { const i = el('i'), b = el('b'); u[k] = { i, b }; return el('div', { className: 'meter' }, { energy: 'Energy', health: 'Health', grow: 'Growth' }[k], i, b); });
+    u.mapHead = el('h3', { hidden: true }); u.map = svg('svg', { id: 'body-map', viewBox: '0 0 296 168', role: 'img', 'aria-label': 'Map of the cells in this body' }); u.map.setAttribute('hidden', '');
     u.split = el('div', { className: 'split' }, ...SOURCES.map(([, , col]) => { const i = el('i'); i.style.setProperty('--c', col); return i; })); u.income = el('div', { className: 'lead' });
     const dl = el('dl');
     for (const k of ['Generation', 'Age', 'Water here', 'Swimming', 'Senses', 'Mistakes per copy', 'DNA unlike the first cell']) { const dd = (u.facts[k] = el('dd')); dl.append(el('dt', { textContent: k }), dd); }
@@ -210,8 +214,39 @@ export class Panels {
       b.onclick = () => { marks.forEach((m, j) => m.classList.toggle('on', j === i)); dna.scrollTop = marks[i].offsetTop - dna.offsetTop - 40; dna.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
       return b;
     });
-    page.replaceChildren(el('div', { className: 'who' }, u.name, u.follow), u.line, ...meters, el('h3', { textContent: 'Energy comes from' }), u.split, u.income, dl,
+    setTimeout(() => this.body({ id: c.id, body: c.body }));
+    page.replaceChildren(el('div', { className: 'who' }, u.name, u.follow), u.line, ...meters, u.mapHead, u.map, el('h3', { textContent: 'Energy comes from' }), u.split, u.income, dl,
       el('h3', { textContent: `${c.genes.length} genes` }), ...genes, el('h3', { textContent: `DNA, ${num(c.dna.length)} bases` }), el('p', { className: 'lead', textContent: 'Bright letters are genes. The rest is junk that mutation can turn into something.' }), dna);
+  }
+
+  /** Map of the whole body. Rings brighten as each nerve cell fires. */
+  body({ id, body }) {
+    const u = this.ui;
+    if (id !== this.cellId || this.built !== id || this.gone) return;
+    u.mapHead.hidden = !body; u.map.toggleAttribute('hidden', !body); if (!body) return;
+    u.mapHead.textContent = `Part of a body of ${body.length} cells`;
+    const x0 = Math.min(...body.map((c) => c.x - c.r)), x1 = Math.max(...body.map((c) => c.x + c.r)), y0 = Math.min(...body.map((c) => c.y - c.r)), y1 = Math.max(...body.map((c) => c.y + c.r));
+    const k = Math.min(270 / (x1 - x0), 126 / (y1 - y0), 3.4), X = (c) => 148 + (c.x - (x0 + x1) / 2) * k, Y = (c) => 74 + (c.y - (y0 + y1) / 2) * k;
+    if (u.nodes?.length !== body.length || u.nodes.some((n, i) => n.id !== body[i].id)) {
+      u.map.replaceChildren();
+      const lines = body.map(() => svg('line', { stroke: 'rgba(214,235,228,.45)', 'stroke-width': 3 }));
+      u.nodes = body.map((c, i) => {
+        const g = svg('g'), dot = svg('circle'), ring = svg('circle', { fill: 'none', stroke: '#bfeaff', 'stroke-width': 3 }), t = svg('title');
+        g.append(ring, dot, t); g.addEventListener('click', () => this.on.pick(c.id)); return { id: c.id, g, dot, ring, t, line: lines[i] };
+      });
+      u.cap = svg('text', { x: 148, y: 160, 'text-anchor': 'middle' });
+      u.map.append(...lines, ...u.nodes.map((n) => n.g), u.cap);
+    }
+    body.forEach((c, i) => {
+      const n = u.nodes[i], p = body[c.up];
+      if (p) for (const [a, v] of [['x1', X(c)], ['y1', Y(c)], ['x2', X(p)], ['y2', Y(p)]]) n.line.setAttribute(a, v.toFixed(1));
+      for (const e of [n.dot, n.ring]) { e.setAttribute('cx', X(c).toFixed(1)); e.setAttribute('cy', Y(c).toFixed(1)); }
+      n.dot.setAttribute('r', (c.r * k * 0.82).toFixed(1)); n.ring.setAttribute('r', (c.r * k * 0.82 + 4).toFixed(1));
+      n.ring.style.opacity = c.nerve ? Math.max(0.15, c.act) : 0; n.dot.style.cssText = `fill:${rgb(c.color)};stroke:${c.me ? 'var(--focus)' : 'none'};stroke-width:3`;
+      n.t.textContent = c.jobs.join(', ') || 'plain cell';
+    });
+    const me = body.find((c) => c.me), nerves = body.filter((c) => c.nerve).length;
+    u.cap.textContent = `This cell: ${me?.jobs.join(', ') || 'plain'}${nerves ? `. Nerve cells: ${nerves}` : ''}`;
   }
 
   following(on) { this.ui?.follow?.setAttribute('aria-pressed', on); }

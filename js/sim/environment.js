@@ -15,6 +15,7 @@ export class Environment {
     this.sulfide = new Float32Array(N);
     this.temp = new Float32Array(N);
     this.light = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+    this.scent = new Float32Array(N); // smell of living cells, spreading and fading
     this.uv = new Float32Array(GY);
     this.shade = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
     this.psi = new Float32Array(GX * (GY + 1));

@@ -34,17 +34,22 @@ export const KINDS = [
   { key: 'repair', name: 'DNA repair', does: 'copies DNA more carefully' },
   { key: 'divisome', name: 'Division control', does: 'sets body size' },
   { key: 'screen', name: 'Sunscreen pigment', does: 'blocks UV' },
+  { key: 'glue', name: 'Cell glue', does: 'keeps daughters joined and shapes the body' },
+  { key: 'muscle', name: 'Muscle fibre', does: 'bends the joint' },
+  { key: 'nerve', name: 'Nerve channel', does: 'passes signals and links senses to movement' },
+  { key: 'toggle', name: 'Gene switch', does: 'changes what cells become in part of the body' },
+  { key: 'grip', name: 'Holdfast', does: 'grips rock' },
+  { key: 'mouth', name: 'Engulfing skin', does: 'swallows smaller living cells' },
 ];
 export const K = Object.fromEntries(KINDS.map((k, i) => [k.key, i]));
-export const CHANNELS = ['light', 'dead matter', 'sulfide', 'minerals', 'warmth', 'depth'];
+export const CHANNELS = ['light', 'dead matter', 'sulfide', 'minerals', 'warmth', 'depth', 'living cells'];
 
-// Which protein family each amino acid announces. H, M, W build nothing useful.
+// Which protein family each amino acid announces. Every one of the twenty has a job.
 const FAMILY = {
-  L: K.photo, F: K.photo, C: K.chemo, S: K.organic, P: K.organic, R: K.mineral,
-  I: K.flagellum, V: K.flagellum, T: K.receptor, Y: K.receptor, G: K.density,
-  A: K.storage, K: K.skeleton, Q: K.wall, E: K.chaperone, D: K.repair, N: K.divisome,
-  // (single-codon-family residues are rarer, so those functions appear less often)
-  H: K.screen, M: -1, W: -1,
+  L: K.photo, F: K.mouth, C: K.chemo, S: K.organic, P: K.glue, R: K.mineral,
+  I: K.flagellum, V: K.muscle, T: K.receptor, Y: K.storage, G: K.density,
+  A: K.nerve, K: K.skeleton, Q: K.wall, E: K.chaperone, D: K.repair, N: K.divisome,
+  H: K.screen, W: K.grip, M: K.toggle,
 };
 const EXPRESSION = [0.015, 0.04, 0.1, 0.22, 0.45, 0.8, 1.2];
 const SITE = [0, 2, 2, 0, 2, 2]; // AGGAGG
@@ -79,9 +84,33 @@ export function readGenes(dna) {
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+const cache = new WeakMap();
+export const MAX_STEP = 5;
+
+/** What a cell becomes at one place in a body: how many joints from the founder, and which side. */
+export function phenotype(dna, step = 0, side = 0) {
+  let all = cache.get(dna);
+  if (!all) cache.set(dna, (all = []));
+  const s = Math.min(step, MAX_STEP), k = s * 3 + side + 1;
+  return (all[k] ||= develop(dna, s, side));
+}
+
+// Gene switches: "in this part of the body, turn that kind of gene up or down".
+function applySwitches(genes, step, side) {
+  for (const s of genes) {
+    if (s.kind !== K.toggle || s.expr < 0.04) continue;
+    const [a, b, c, d] = s.p, where = Math.min(3, Math.floor(a * 4));
+    const on = where === 0 ? step === 0 : where === 1 ? step > Math.floor(d * 4) : where === 2 ? step % 2 === 1 : side < 0;
+    if (!on) continue;
+    const target = Math.min(KINDS.length - 1, Math.floor(b * KINDS.length)), k = Math.pow(c < 0.5 ? 0.1 : 3, Math.min(1, s.expr / 0.2));
+    for (const g of genes) if (g.kind === target && g !== s) g.expr *= k;
+  }
+}
+
 /** Turn a genome into the numbers the physics uses. */
-export function develop(dna) {
+export function develop(dna, step = 0, side = 0) {
   const genes = readGenes(dna);
+  applySwitches(genes, step, side);
   // Proteome budget: a cell only has so much protein to go round, so every gene
   // it expresses takes room from all the others and from growth itself.
   let total = 1;
@@ -90,9 +119,11 @@ export function develop(dna) {
     genes, size: dna.length, growth: 1 / total,
     photo: 0, absorb: [0, 0, 0], chemo: 0, chemoK: 0, organic: 0, organicK: 0, mineral: 0, mineralK: 0,
     thrustX: 0, thrustY: 0, spin: 0, power: 0, tumble: 0, flagella: [], receptors: [],
+    mouth: 0, glue: 0, brood: 1, bud: 0, fork: 1, rounds: 0, muscle: 0, muscleAmp: 0, nerve: 0, couple: 1.5, lag: 5, period: 30, sense: 0, grip: false, holdfast: 0, eye: 0,
     density: 0, storage: 0, elong: 1, wall: 0, topt: 0.42, twidth: 0.26, repair: 0, divide: 2, screen: 0,
   };
   let wDiv = 0.12, sDiv = 0.12 * 0.42, wT = 0.12, sT = 0.12 * 0.42, wE = 0.1, sE = 0, wTum = 0, sTum = 0;
+  let sBud = 0, sFork = 0, sRound = 0, sBrood = 0, sBend = 0, nG = 0, nL = 0, nP = 0, nS = 0;
   for (const g of genes) {
     const share = g.expr / total, [a, b, c, d] = g.p;
     g.share = share;
@@ -117,8 +148,13 @@ export function develop(dna) {
         break;
       }
       case K.receptor:
-        if (share > 0.004) f.receptors.push({ channel: Math.min(5, Math.floor(a * 6)), gain: (b - 0.5) * 2 * Math.min(1, share * 14), memory: 8 + 90 * c });
+        if (share > 0.004) f.receptors.push({ channel: Math.min(6, Math.floor(a * 7)), gain: (b - 0.5) * 2 * Math.min(1, share * 14), memory: 8 + 90 * c });
         break;
+      case K.glue: f.glue += share; sRound += share * a; sBud += share * b; sFork += share * c; sBrood += share * d; break;
+      case K.muscle: { const q = share * (0.3 + 0.7 * a); f.muscle += q; sBend += q * (b < 0.5 ? -1 : 1); break; }
+      case K.nerve: f.nerve += share; nG += share * a; nL += share * b; nP += share * c; nS += share * d; break;
+      case K.mouth: f.mouth += share * (0.2 + 0.8 * a); break;
+      case K.grip: f.holdfast += share; break;
       case K.density: f.density += share * (a - 0.5) * 2; break;
       case K.storage: f.storage += share * (0.15 + 0.85 * a); break;
       case K.skeleton: wE += g.expr; sE += g.expr * a; break;
@@ -140,6 +176,22 @@ export function develop(dna) {
   f.flagella.sort((x, y) => y.power - x.power);
   f.flagella.length = Math.min(4, f.flagella.length);
   f.wallEff = 1 - Math.exp(-f.wall * 9);
+  if (f.glue > 0.006) {
+    f.rounds = Math.round(1 + 6 * (sRound / f.glue));
+    f.bud = (sBud / f.glue - 0.5) * 1.7 * Math.PI;
+    f.brood = Math.min(f.rounds + 1, 1 + Math.floor(5.99 * (sBrood / f.glue))); // young are let go at this many cells
+    const k = sFork / f.glue; f.fork = k < 0.52 ? 1 : k < 0.8 ? 2 : 3;
+  }
+  if (f.muscle) f.muscleAmp = Math.min(0.8, f.muscle * 30) * (sBend / f.muscle);
+  if (f.nerve) {
+    // With no nerve genes, joined cells still leak signals to each other; nerves tune how.
+    const k = Math.min(1, f.nerve * 25);
+    f.couple += k * ((nG / f.nerve - 0.5) * 7 - f.couple); f.lag += k * (3 + 34 * (nL / f.nerve) - f.lag);
+    f.period += k * (14 + 90 * (nP / f.nerve) - f.period); f.sense = k * (nS / f.nerve - 0.5) * 3;
+  }
+  f.mouth *= 1 - f.wallEff * 0.7;                 // a stiff wall cannot wrap around prey
+  f.grip = f.holdfast > 0.012;
+  for (const q of f.receptors) if (q.channel === 0) f.eye = Math.max(f.eye, Math.abs(q.gain));
   f.screenEff = 1 - Math.exp(-f.screen * 22);
   f.repairEff = 1 - Math.exp(-f.repair * 18);
   f.mutation = P.mutation * (1 - 0.85 * f.repairEff);
@@ -161,13 +213,14 @@ function bodyColor(f) {
   const add = (amt, cr, cg, cb) => { R += amt * cr; G += amt * cg; B += amt * cb; w += amt; };
   add(f.chemo * 0.75, 1.0, 0.80, 0.22);    // sulfur granules
   add(f.organic * 0.75, 0.86, 0.36, 0.52); // digestive enzymes / cytochromes
+  add(f.mouth * 0.9, 0.60, 0.34, 0.86);    // the purple lining that wraps prey
   add(f.screen * 1.4, 1.0, 0.48, 0.12);    // carotenoids
   return [clamp(R / w, 0, 1), clamp(G / w, 0, 1), clamp(B / w, 0, 1)];
 }
 
 /** Position in trait space, used only for labelling species, never for deciding who lives. */
 function traitVector(f) {
-  const s = f.photo + f.chemo + f.organic + 0.02;
+  const s = f.photo + f.chemo + f.organic + f.mouth + 0.02;
   const hue = f.photo > 0.01 ? (f.absorb[1] + 2 * f.absorb[2]) / (f.absorb[0] + f.absorb[1] + f.absorb[2] + 1e-9) / 2 : 0.5;
   return Float32Array.of(
     f.photo / s, f.chemo / s, f.organic / s,
@@ -179,6 +232,8 @@ function traitVector(f) {
     clamp(f.density * 9, -1, 1) * 0.4,
     Math.min(1, f.storage * 6) * 0.35,
     f.topt * 0.8,
+    f.rounds ? 0.25 + 0.1 * f.rounds * f.fork : 0, f.rounds ? f.bud * 0.12 : 0,
+    Math.min(1, Math.abs(f.muscleAmp) * 2) * 0.4, Math.min(1, f.nerve * 20) * 0.3, f.grip ? 0.4 : 0, f.mouth / s,
   );
 }
 

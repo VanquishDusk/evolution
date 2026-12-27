@@ -58,7 +58,7 @@ void main() {
   if (w.y > 0.0) {
     float q = w.x + w.y * 0.32;
     shafts = fbm(vec2(q * 0.017, uTime * 0.05)) * fbm(vec2(q * 0.041 + 9.0, uTime * 0.08));
-    shafts = smoothstep(0.16, 0.42, shafts) * exp(-w.y / 330.0) * day;
+    shafts = smoothstep(0.16, 0.42, shafts) * exp(-w.y / 330.0) * smoothstep(0.0, 14.0, w.y) * day;
   }
   vec3 lit = L * vec3(0.10, 0.60, 0.44) * mix(0.12, 1.0, day);
   c = vec3(0.004, 0.020, 0.030) + lit * vec3(0.72, 0.74, 0.86) + vec3(0.13, 0.27, 0.22) * shafts * (0.4 + L.g);
@@ -107,9 +107,11 @@ layout(location=0) in vec4 aPos;   // x, y, angle, radius
 layout(location=1) in vec4 aForm;  // elongation, division progress, health (-1 = dead), random seed
 layout(location=2) in vec4 aTint;  // rgb, highlight
 layout(location=3) in vec4 aParts; // pigment, sulfur, enzymes, reserves
-layout(location=4) in vec4 aMore;  // gas, wall, light here, -
+layout(location=4) in vec4 aMore;  // gas, wall, light here, holdfast
+layout(location=5) in vec4 aBody;  // nerve, muscle, signal, eyespot
+layout(location=6) in vec4 aHunt;  // engulfing skin, prey inside, joined, -
 uniform vec2 uView; uniform vec3 uCam;
-out vec2 vP; flat out vec4 vForm, vTint, vParts, vMore; flat out vec3 vDim; out float vPx;
+out vec2 vP; flat out vec4 vForm, vTint, vParts, vMore, vBody, vHunt; flat out vec3 vDim; out float vPx;
 void main() {
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   float r = max(aPos.w, 1.15 / uCam.z), se = sqrt(aForm.x), g = smoothstep(0.35, 1.0, aForm.y);
@@ -120,11 +122,11 @@ void main() {
   vec2 w = aPos.xy + vec2(vP.x * ca - vP.y * sa, vP.x * sa + vP.y * ca);
   vec2 s = (w - uCam.xy) * uCam.z / uView * 2.0;
   gl_Position = vec4(s.x, -s.y, 0, 1);
-  vForm = aForm; vTint = aTint; vParts = aParts; vMore = aMore; vDim = vec3(a, b, g); vPx = 1.0 / uCam.z;
+  vForm = aForm; vTint = aTint; vParts = aParts; vMore = aMore; vBody = aBody; vHunt = aHunt; vDim = vec3(a, b, g); vPx = 1.0 / uCam.z;
 }`;
 
 export const cellFS = HEAD + NOISE + `
-in vec2 vP; flat in vec4 vForm, vTint, vParts, vMore; flat in vec3 vDim; in float vPx;
+in vec2 vP; flat in vec4 vForm, vTint, vParts, vMore, vBody, vHunt; flat in vec3 vDim; in float vPx;
 uniform float uTime, uGlow;
 out vec4 o;
 // Scattered blobs inside the cell: x = coverage, y = highlight.
@@ -169,16 +171,30 @@ void main() {
     x = mix(x, vec3(0.95, 0.96, 0.92), r.x * 0.80);
     vec2 v = grains(p * vec2(0.6, 1.3), b * 0.42, vMore.x * 0.85, seed + 53.0);
     x = mix(x, tint * 0.35 + 0.62, v.x * 0.55);
+    // Muscle: fine stripes along the joint.
+    x = mix(x, vec3(0.92, 0.42, 0.36), vBody.y * 0.65 * smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(p.x * 20.0 / b)) * smoothstep(0.05, 0.4, depth));
+    // Swallowed prey, slowly dissolving.
+    float meal = length((p - vec2(-a * 0.25, b * 0.12)) + b * 0.08 * noise(p * 3.0 / b + seed));
+    x = mix(x, vec3(0.17, 0.10, 0.22), smoothstep(b * (0.12 + 0.46 * vHunt.y), b * (0.02 + 0.40 * vHunt.y), meal) * step(0.03, vHunt.y) * 0.9);
     // DNA: one tangled loop, pulled into two before the cell splits.
     vec2 n = vec2(abs(p.x) - a * 0.46 * smoothstep(0.05, 0.6, g), p.y);
     float nd = length(n * vec2(0.8, 1.15)) + b * 0.16 * (noise(p * 2.6 / (b * 0.32) + seed) - 0.5) * 2.0;
     float nuc = smoothstep(b * 0.40, b * 0.26, nd);
     x = mix(x, vec3(0.86, 0.90, 0.96), nuc * (0.24 + 0.30 * noise(p * 6.0 / (b * 0.32) + seed)));
-    c = mix(c, x, detail); 
+    // Nerve: a branching thread that lights up as signals pass.
+    float web = smoothstep(0.10, 0.0, abs(noise(p * 3.2 / b + seed) - 0.5)) * smoothstep(0.0, 0.3, depth);
+    x = mix(x, vec3(0.62, 0.90, 1.0), web * vBody.x * (0.35 + 0.65 * max(0.0, vBody.z)));
+    // Eyespot: pigment beside the light receptor, at the front.
+    float eye = length(p - vec2(a * 0.52, 0.0));
+    x = mix(x, vec3(0.05, 0.03, 0.05), smoothstep(b * 0.27, b * 0.20, eye) * smoothstep(0.12, 0.3, vBody.w));
+    x += smoothstep(b * 0.09, b * 0.04, length(p - vec2(a * 0.52 + b * 0.07, -b * 0.08))) * smoothstep(0.12, 0.3, vBody.w) * 0.8;
+    c = mix(c, x, detail);
   }
   float rimW = max(vPx * 1.1, b * 0.075);
   float rim = smoothstep(-rimW * 1.9, -rimW * 0.35, d);
   c = mix(c, tint * 1.08 + 0.13, rim * (0.75 + 0.2 * detail)); alpha = mix(alpha, 0.96, rim);
+  c += vec3(0.20, 0.42, 0.50) * vBody.x * max(0.0, vBody.z) * 0.55; // signal flash, visible from afar
+  if (vHunt.x > 0.05) c = mix(c, vec3(0.70, 0.42, 0.98), rim * min(1.0, vHunt.x * 1.6) * (0.55 + 0.45 * sin(ang * 14.0 + uTime * 5.0)));
   if (vMore.y > 0.06) { // cell wall: a second, paler skin
     float wallW = b * 0.16 * vMore.y; c = mix(c, vec3(0.80, 0.82, 0.76), smoothstep(-wallW - vPx, -wallW + vPx * 0.3, d) * 0.55 * detail);
   }
@@ -208,3 +224,27 @@ void main() {
   gl_Position = vec4(q.x, -q.y, 0, 1); vC = vec4(aTint.rgb, aTint.a * aBeat.w); vS = s;
 }`;
 export const tailFS = HEAD + `in vec4 vC; in float vS; out vec4 o; void main() { float a = vC.a * (1.0 - 0.55 * vS); o = vec4(vC.rgb * a, a); }`;
+
+// Tissue bridging two joined cells, so a body reads as one animal.
+export const joinVS = HEAD + `
+layout(location=0) in vec4 aEnds;   // x1, y1, x2, y2
+layout(location=1) in vec4 aSize;   // half-width at each end, light, fade
+layout(location=2) in vec4 aTintA;
+layout(location=3) in vec4 aTintB;
+uniform vec2 uView; uniform vec3 uCam;
+out vec2 vQ; out vec4 vC; flat out float vW;
+void main() {
+  float s = float(gl_VertexID >> 1), side = float(gl_VertexID & 1) * 2.0 - 1.0;
+  vec2 d = aEnds.zw - aEnds.xy, n = normalize(vec2(-d.y, d.x) + 1e-5);
+  float w = mix(aSize.x, aSize.y, s);
+  vec2 q = (mix(aEnds.xy, aEnds.zw, s) + n * side * w - uCam.xy) * uCam.z / uView * 2.0;
+  gl_Position = vec4(q.x, -q.y, 0, 1); vQ = vec2(s, side); vW = max(1.6 / (w * uCam.z), 0.16);
+  vC = vec4(mix(aTintA.rgb, aTintB.rgb, s) * aSize.z, aSize.w);
+}`;
+export const joinFS = HEAD + `in vec2 vQ; in vec4 vC; flat in float vW; out vec4 o;
+void main() {
+  float waist = 0.92 * pow(max(0.0, 4.0 * vQ.x * (1.0 - vQ.x)), 0.42) + 0.001, e = abs(vQ.y) / waist; // rounded ends stay hidden under the cells
+  if (e > 1.0) discard;
+  float rim = smoothstep(1.0 - vW * 1.6, 1.0 - vW * 0.5, e), a = mix(0.80, 0.95, rim) * vC.a * smoothstep(1.0, 1.0 - vW * 0.4, e);
+  o = vec4(mix(vC.rgb * 0.60, vC.rgb * 1.05 + 0.08, rim) * a, a);
+}`;

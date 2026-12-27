@@ -42,6 +42,7 @@ export const P = {
   respireRate: 0.02,
   maintenance: 0.0027,   // energy per tick to stay alive, scaled by mass^0.75 (Kleiber's law)
   overheadMass: 0.22,    // DNA and ribosomes take the same room in any cell, so tiny cells are mostly overhead
+  spreadLimit: 5.5,      // food spreads slowly inside a cell, so growth fades as one cell nears this mass
   energyCap: 1.7,        // energy per mass a cell can hold without storage proteins
   storageCap: 34,
   copyCost: 0.00035,     // energy to copy one DNA base
@@ -55,6 +56,21 @@ export const P = {
   jitter: 0.35,
   flow: 0.16,
 
+  // --- bodies -------------------------------------------------------------
+  share: 0.2,            // how fast joined cells even out food and energy
+  sideDrag: 3.5,         // sideways vs lengthwise drag: 2 for a round rod, more for flat ribbon-like swimmers
+  tear: 0.004,           // chance per tick that an unglued joint tears
+  muscleCost: 0.003,     // keeping muscle tense
+  strokeCost: 0.025,     // work done against the water: rises with the square of how fast a joint bends
+  steer: 0.16,           // how hard a nervous system can turn the body toward or away from what it senses
+  crowdedTails: 0.1,     // flagella in a body get in each other's way; muscle does not
+
+  // --- eating the living --------------------------------------------------
+  biteSize: 0.6,        // a cell can only swallow prey (its whole body counted) lighter than this share of itself
+  biteChance: 6,
+  digest: 0.012,         // share of own mass digested per tick
+  digestLoss: 0.25,      // part of every meal is spilled as dead matter
+
   // --- damage and death ---------------------------------------------------
   aging: 1 / 5200,
   uvDamage: 0.0030,
@@ -63,7 +79,7 @@ export const P = {
   accident: 1 / 9000,    // chance per tick of dying from bad luck
 
   // --- heredity -----------------------------------------------------------
-  mutation: 0.0015,      // chance per DNA base per division before repair
+  mutation: 0.0018,      // chance per DNA base per division before repair
   indelShare: 0.10,
   bigMutation: 0.05,    // chance per division of a segment duplication / deletion / move
   maxGenome: 4000,
