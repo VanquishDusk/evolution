@@ -1,6 +1,7 @@
 import { Camera } from './camera.js';
 import { Renderer } from './render.js';
 import { Panels } from './ui.js';
+import { Tree } from './tree.js';
 import { MAX_CELLS, W, H } from './sim/config.js';
 
 const STRIDE = 36; // must match js/worker.js
@@ -24,9 +25,10 @@ worker.onerror = (e) => { console.error(e.message); note('The simulation stopped
 
 let epoch = 0, frame = null, selected = -1, focus = -1, speed = 1, paused = false, mode = 0, shownDay = 1, worldInfo = null, ended = false;
 const slotId = new Int32Array(MAX_CELLS), slotX = new Float32Array(MAX_CELLS), slotY = new Float32Array(MAX_CELLS), slotA = new Float32Array(MAX_CELLS);
-let arrived = 0, gap = 33;
+let arrived = 0, gap = 33, fossil = -1, digging = false;
 
 const ui = new Panels({
+  tree(id) { tree.show(id); },
   focus(id) {
     focus = id;
     if (id < 0 || !frame) return;
@@ -39,8 +41,23 @@ const ui = new Panels({
   follow() { cam.follow = cam.follow < 0 ? selected : -1; ui.following(cam.follow >= 0); },
 });
 
+const tree = new Tree({
+  open(on) { worker.postMessage({ t: 'tree', on }); },
+  find(id) { ui.focus = -1; ui.showSpecies(id); },
+  fossil(id) { dig(id, true); },
+});
+
+/** Look at a fossil, or put it back with -1. */
+function dig(id, fly = false) {
+  fossil = id; digging = id >= 0;
+  if (id >= 0) { select(-1); if (!ended) $('#note').hidden = true; } else ui.fossil(null);
+  worker.postMessage({ t: 'fossil', id });
+  const f = fly && renderer.fossils.find((q) => q.id === id);
+  if (f) { cam.follow = -1; const [x, y] = renderer.bedded(f, f.cells[0]); cam.goto(x, y - 20, 3.2); }
+}
+
 function start(seed) {
-  epoch++; frame = null; ended = false; slotId.fill(0); select(-1); focus = -1; ui.reset(); renderer.ready = false;
+  epoch++; frame = null; ended = false; slotId.fill(0); dig(-1); select(-1); focus = -1; ui.reset(); tree.reset(); renderer.ready = false;
   history.replaceState(null, '', `?seed=${seed}`);
   worker.postMessage({ t: 'start', seed, epoch });
 }
@@ -53,6 +70,7 @@ function setSpeed(v) {
 }
 
 function select(id) {
+  if (id >= 0 && fossil >= 0) dig(-1);
   selected = id; cam.follow = id;
   worker.postMessage({ t: 'select', id }); ui.select(id);
   if (id >= 0 && !ended) $('#note').hidden = true;
@@ -68,6 +86,9 @@ worker.onmessage = ({ data: m }) => {
     worldInfo = m; renderer.setWorld(m.floor, m.vents);
     const v = m.vents[0]; cam.jump(v.x, v.y - 70, Math.max(cam.minZoom, Math.min(cam.w, cam.h * 1.5) / 420));
   } else if (m.t === 'fields') renderer.setFields(m.data, m);
+  else if (m.t === 'rock') renderer.setRock(m, (performance.now() / 1000) % 3600);
+  else if (m.t === 'tree') tree.update(m.data);
+  else if (m.t === 'fossil') { if (m.id === fossil) { ui.fossil(m.info, digging); digging = false; if (!m.info) fossil = -1; } }
   else if (m.t === 'body') ui.body(m);
   else if (m.t === 'info') {
     ui.info(m);
@@ -116,7 +137,7 @@ function tick(now) {
   slow = dt > 0.034 ? slow + 1 : Math.max(0, slow - 0.5);
   if (slow > 45 && renderer.scale > 0.5) { renderer.scale *= 0.8; slow = 0; }
   renderer.resize(cam.w, cam.h);
-  renderer.draw({ cam, frame, time: (now / 1000) % 3600, day: shownDay, mode, selected, species: focus });
+  renderer.draw({ cam, frame, time: (now / 1000) % 3600, day: shownDay, mode, selected, species: focus, fossil });
   requestAnimationFrame(tick);
 }
 
@@ -150,7 +171,8 @@ function pickAt(sx, sy) {
     const d = Math.hypot(Camera.wrap(frame.px[i] - x), frame.py[i] - y) - frame.f[o + 6];
     if (d < bd) { bd = d; best = frame.i32[o]; }
   }
-  if (bd < 14 / cam.zoom) select(best); else if (selected >= 0) select(-1);
+  const old = y > renderer.floorAt(x) - 2 && bd > 0 ? renderer.fossilAt(x, y, 12 / cam.zoom) : null;
+  if (old) dig(old.id); else if (bd < 14 / cam.zoom) select(best); else { if (selected >= 0) select(-1); if (fossil >= 0) dig(-1); }
 }
 
 // --- controls ---
@@ -159,18 +181,20 @@ $('#play').onclick = () => { paused = !paused; setSpeed(); };
 for (const b of document.querySelectorAll('[data-speed]')) b.onclick = () => setSpeed(b.dataset.speed === 'max' ? Infinity : +b.dataset.speed);
 $('#view').onchange = (e) => { mode = +e.target.value; };
 $('#fit').onclick = () => { cam.follow = -1; ui.following(false); cam.goto(cam.x, H / 2, cam.minZoom); };
+$('#tree-open').onclick = () => tree.show(selected >= 0 ? ui.last?.selected?.kin ?? -1 : -1);
 $('#fresh').onclick = () => { $('#seed').value = randomSeed(); $('#new').returnValue = ''; $('#new').showModal(); };
 $('#dice').onclick = () => { $('#seed').value = randomSeed(); };
 $('#cancel').onclick = () => $('#new').close('');
 $('#new').onclose = () => { if ($('#new').returnValue === 'go') { $('#note').hidden = true; start(+$('#seed').value); if (paused) setSpeed(speed); } };
 addEventListener('keydown', (e) => {
-  if (e.target.closest('input, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (tree.open || e.target.closest('input, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
   const step = 60, k = e.key;
   if (k === ' ' && !e.target.closest('button, summary')) { e.preventDefault(); $('#play').click(); }
   else if ('1234'.includes(k)) setSpeed([1, 4, 16, Infinity][+k - 1]);
   else if (k === '+' || k === '=') cam.zoomAt(cam.w / 2, cam.h / 2, 1.3); else if (k === '-') cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.3);
   else if (k === 'ArrowLeft') cam.pan(step, 0); else if (k === 'ArrowRight') cam.pan(-step, 0); else if (k === 'ArrowUp') cam.pan(0, step); else if (k === 'ArrowDown') cam.pan(0, -step);
-  else if (k === 'Escape' && selected >= 0) select(-1);
+  else if (k === 't') tree.show();
+  else if (k === 'Escape') { if (selected >= 0) select(-1); if (fossil >= 0) dig(-1); }
 });
 const fit = () => cam.resize(innerWidth, innerHeight);
 addEventListener('resize', fit); fit();

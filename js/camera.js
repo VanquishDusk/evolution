@@ -1,6 +1,6 @@
 import { W, H } from './sim/config.js';
 
-const SKY = 90, BED = 40; // how far past the water you can look
+const SKY = 90, BED = 90; // how far past the water you can look
 
 export class Camera {
   constructor() { this.x = W / 2; this.y = H / 2; this.zoom = 1; this.tx = this.x; this.ty = this.y; this.tz = 1; this.w = 1; this.h = 1; this.follow = -1; this.lift = 0; }

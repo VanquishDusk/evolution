@@ -22,6 +22,7 @@ button:hover { background: var(--raise); }
 #status .small { display: flex; gap: 14px; margin-top: 3px; font-variant-numeric: tabular-nums; }
 
 #bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 5px; background: var(--glass); border: 1px solid var(--line); border-radius: 13px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); max-width: calc(100vw - 20px); }
+#fit, #tree-open { display: block; } #fit::first-letter, #tree-open::first-letter { text-transform: uppercase; }
 .icon { width: 40px; padding: 0; display: grid; place-items: center; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #play .go { display: none; fill: currentColor; stroke-width: 1; } #play.off .go { display: block; } #play.off .pause { display: none; }
@@ -89,6 +90,27 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
 .dna { font: 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; color: #6c827d; background: rgba(0, 0, 0, .25); border-radius: 8px; padding: 9px 10px; max-height: 190px; overflow-y: auto; }
 .dna mark { background: none; color: #cfe0da; } .dna mark.on { background: var(--focus); color: #14201d; }
 
+#tree { position: fixed; inset: 0; z-index: 5; background: var(--surface); display: flex; flex-direction: column; }
+#tree header { display: flex; align-items: center; gap: 14px; padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(18px, env(safe-area-inset-left)); flex: none; }
+#tree header > div:first-child { flex: 1; min-width: 0; } #tree h2 { margin: 0; font-size: 20px; letter-spacing: -.01em; } #tree header p { margin: 1px 0 0; color: var(--ink-2); }
+#tree-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; cursor: pointer; } #tree-scroll:focus-visible { outline-offset: -2px; }
+#tree-scroll svg { display: block; width: auto; height: auto; stroke: none; fill: none; } #tree-scroll .head { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+#tree text { fill: var(--ink-2); font: 12px var(--ui); font-variant-numeric: tabular-nums; } #tree .now { fill: var(--ink); }
+.grid { stroke: rgba(214, 235, 228, .07); stroke-width: 1; } .grid.now { stroke: rgba(214, 235, 228, .22); }
+.ice { fill: rgba(176, 214, 232, .10); } #tree .ice-name { fill: #b5d3e0; font-size: 11px; }
+.air { fill: rgba(127, 180, 174, .38); stroke: var(--trend); stroke-width: 1.5; stroke-linejoin: round; } #tree .air-name { font-size: 11.5px; fill: #a9cdc8; }
+.dying { stroke: rgba(240, 150, 120, .55); stroke-width: 1.5; stroke-dasharray: 3 5; } .dying-mark { fill: #f09678; } #tree .dying-name { fill: #f2a68c; font-size: 11px; }
+.twig { stroke: rgba(214, 235, 228, .34); stroke-width: 1.25; stroke-linejoin: round; } .twig.hot { stroke: var(--focus); stroke-width: 2; }
+.band.gone { opacity: .62; } #tree .name { font: italic 14px var(--latin); fill: var(--ink); } #tree .name.gone { fill: #8a9d98; }
+.dim, .band.gone.dim { opacity: .3; } #tree .name.dim { opacity: .55; } .twig.dim { opacity: .4; } .chosen { fill: rgba(243, 230, 168, .11); }
+#tree-card { flex: none; display: grid; grid-template-columns: 104px 1fr; gap: 18px; padding: 14px max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: #0e2123; }
+#tree-card h3 { margin: 0 0 2px; font-size: 20px; } #tree-card p { margin: 0 0 3px; max-width: 78ch; } #tree-card .line { color: var(--ink-2); }
+.portrait, .print { width: 104px; height: 104px; stroke: none; border-radius: 10px; background: rgba(0, 0, 0, .28); }
+.link { display: inline; min-height: 0; padding: 0; font-family: var(--latin); font-style: italic; text-decoration: underline; text-decoration-color: rgba(214, 235, 228, .3); text-underline-offset: 3px; border-radius: 3px; white-space: normal; }
+#tree-card .row { margin-top: 9px; } #tree-card .row button, .wide { background: var(--raise); } #tree-card .row .main { background: var(--ink); }
+.wide { width: 100%; margin-top: 14px; } .print { width: 100%; height: 150px; background: #3b342b; margin: 6px 0 10px; display: block; }
+#tree-tip { position: fixed; pointer-events: none; background: #11282b; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; z-index: 6; white-space: nowrap; font-variant-numeric: tabular-nums; } #tree-tip em { font: italic 14px var(--latin); }
+
 #note { position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 16px; width: max-content; max-width: min(520px, calc(100vw - 24px)); }
 #note p { margin: 0; } #note button { background: var(--ink); color: #0b1a1c; font-weight: 600; flex: none; }
 
@@ -104,5 +126,7 @@ dialog input { width: 100%; margin-top: 4px; min-height: 42px; background: rgba(
   .pick span { display: none; } .pick { padding-left: 0; } #bar button:not(.icon) { padding: 0 9px; } select { font-size: 16px; min-height: 42px; }
   #panel { left: 10px; right: 10px; width: auto; top: auto; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 106px); max-height: 46vh; }
   #note { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 108px); width: calc(100vw - 20px); justify-content: space-between; }
+  .long { display: none; } #status .small { flex-wrap: wrap; gap: 0 14px; right: 14px; } #status span { white-space: nowrap; }
+  #tree header { flex-wrap: wrap; gap: 8px; } #tree header > div:first-child { flex: 1 1 70%; } #tree header .seg { order: 3; } #tree-card { grid-template-columns: 72px 1fr; gap: 12px; max-height: 46vh; overflow-y: auto; } #tree-card .portrait { width: 72px; height: 72px; }
   #panel-open { display: block; } body:not(.closed) #note { display: none; }
 }

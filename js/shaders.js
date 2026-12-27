@@ -15,7 +15,7 @@ export const seaVS = HEAD + `void main() { vec2 p = vec2((gl_VertexID << 1) & 2,
 
 export const seaFS = HEAD + NOISE + `
 uniform vec2 uView; uniform vec3 uCam; uniform float uTime, uDay, uPx; uniform int uMode;
-uniform sampler2D uA, uB, uFloor, uLow; uniform vec2 uPlanet; // oxygen in the air, iron rusted so far
+uniform sampler2D uA, uB, uFloor, uLow, uStrata; uniform vec4 uSlide; uniform vec2 uRock, uPlanet; // oxygen in the air, iron rusted so far
 uniform vec3 uVents[3];
 out vec4 o;
 float floorAt(float x) {
@@ -88,15 +88,24 @@ void main() {
     c = mix(c, film, 0.88 * smoothstep(thick, thick - 0.8 - uPx, fl - w.y));
   }
   if (w.y > fl - 0.5) {
+    // Below lies old bedrock. Above it, every layer is a real stretch of this world's past, the newest on top.
     float d = w.y - fl, grain = fbm(w * 0.055), strata = fbm(vec2(w.x * 0.006, (w.y + 26.0 * fbm(w * 0.01)) * 0.06));
-    vec3 rock = mix(vec3(0.062, 0.068, 0.076), vec3(0.200, 0.172, 0.148), grain * 0.50 + strata * 0.55);
-    // Every bit of iron the oxygen caught is lying here in red bands.
-    float band = smoothstep(0.42, 0.62, noise(vec2(w.x * 0.006, d * 0.16 + 3.0 * noise(w * 0.012))));
-    rock = mix(rock, vec3(0.34, 0.105, 0.06) * (0.6 + 0.7 * grain), band * min(0.75, uPlanet.y * 0.8) * exp(-d / 75.0));
-    rock *= 0.55 + 0.45 * exp(-d / 90.0);
-    rock *= 0.80 + 0.45 * smoothstep(0.46, 0.60, noise(vec2(w.x * 0.020, (w.y + 40.0 * noise(w * 0.008)) * 0.11)));
+    vec3 rock = mix(vec3(0.050, 0.055, 0.062), vec3(0.150, 0.130, 0.115), grain * 0.50 + strata * 0.55);
+    float k = (d + 5.0 * (noise(w * 0.021) - 0.5) * smoothstep(0.0, 12.0, d)) * uRock.x, old = k * uRock.y;
+    if (k < 1.03) {
+      vec4 past = texture(uStrata, vec2(clamp(k, 0.0, 1.0), 0.5));
+      float fine = noise(vec2(w.x * 0.004, old * 0.42)), thin = noise(vec2(w.x * 0.009, old * 1.7));
+      vec3 bed = mix(vec3(0.150, 0.138, 0.120), vec3(0.270, 0.240, 0.200), 0.55 * fine + 0.45 * thin);
+      bed = mix(bed, vec3(0.055, 0.046, 0.042), 0.72 * past.b * smoothstep(0.35, 0.75, thin));          // black shale: buried remains
+      bed = mix(bed, vec3(0.470, 0.130, 0.062) * (0.65 + 0.6 * fine), min(0.92, past.r * 1.15) * smoothstep(0.22, 0.58, 0.5 * fine + 0.5 * thin)); // banded iron
+      vec2 g = floor(w / 8.0), q = (w / 8.0 - g - 0.3 - 0.4 * vec2(hash(g + 2.3), hash(g + 5.9))) * vec2(1.0, 1.35); // dropstones
+      float size = 0.10 + 0.17 * hash(g + 8.1), stones = step(0.62, hash(g + 1.7)) * smoothstep(size + uPx * 0.13, size - uPx * 0.13, length(q));
+      bed = mix(bed, mix(vec3(0.300, 0.272, 0.240) * (0.74 + 0.35 * thin), vec3(0.42, 0.37, 0.32), stones), 0.90 * smoothstep(0.15, 0.6, past.g)); // pale rubble dropped by melting ice
+      rock = mix(bed * (0.84 + 0.34 * grain), rock, smoothstep(0.985, 1.03, k));
+    }
+    rock *= 0.62 + 0.38 * exp(-d / 150.0);
     vec3 sun = L * vec3(0.7, 1.15, 1.0) * mix(0.15, 1.0, day);
-    vec3 r = rock * (0.62 + 2.6 * sun * exp(-d / 34.0));
+    vec3 r = rock * (0.80 + 2.0 * sun * exp(-d / 34.0));
     r += vec3(0.17, 0.15, 0.12) * exp(-d / 3.2) * (0.16 + 1.2 * dot(sun, vec3(0.4))) * (0.6 + 0.6 * noise(w * 0.5)); // sediment lip
     for (int i = 0; i < 3; i++) {
       float dx = w.x - uVents[i].x; dx -= WW * floor(dx / WW + 0.5);
@@ -104,6 +113,11 @@ void main() {
       r += vec3(1.0, 0.30, 0.05) * g * (0.45 + 0.35 * noise(vec2(w.x * 0.35, w.y * 0.22 - uTime * 0.9))) * smoothstep(0.32, 0.62, noise(w * vec2(0.42, 0.13)) + g * 0.28);
     }
     c = mix(c, r, smoothstep(-0.5, 0.5 + uPx, d));
+  }
+  if (uSlide.w < 5.0 && w.y < fl + 1.0) { // a mudslide settling
+    float dx = w.x - uSlide.x; dx -= WW * floor(dx / WW + 0.5);
+    float t = uSlide.w, high = uSlide.z * (1.0 + 0.9 * smoothstep(0.0, 1.4, t)), e = smoothstep(uSlide.y * 1.35, uSlide.y * 0.7, abs(dx)) * smoothstep(high, high * 0.25, fl - w.y);
+    c = mix(c, vec3(0.30, 0.245, 0.18) * (0.55 + 0.7 * fbm(w * 0.05 + vec2(t * 0.8, -t * 0.4))), e * smoothstep(0.0, 0.35, t) * smoothstep(5.0, 1.6, t) * 0.93);
   }
   if (w.y < wave + 1.0) {
     // The young Earth's air is thick methane haze. Oxygen clears it, and the sky turns blue.
@@ -272,4 +286,31 @@ void main() {
   if (e > 1.0) discard;
   float rim = smoothstep(1.0 - vW * 1.6, 1.0 - vW * 0.5, e), a = mix(0.80, 0.95, rim) * vC.a * smoothstep(1.0, 1.0 - vW * 0.4, e);
   o = vec4(mix(vC.rgb * 0.60, vC.rgb * 1.05 + 0.08, rim) * a, a);
+}`;
+
+// A fossil cell: a flattened print in the rock, lit from above so it reads as pressed in.
+export const fossilVS = HEAD + `
+layout(location=0) in vec4 aSpot;  // x, y, half-width, half-height
+layout(location=1) in vec4 aLook;  // tilt of the layer, chosen, random seed, part of a body
+uniform vec2 uView; uniform vec3 uCam;
+out vec2 vP; flat out vec4 vL; flat out vec2 vR; out float vPx;
+void main() {
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; float px = 1.0 / uCam.z;
+  vec2 r = max(aSpot.zw, vec2(1.5, 1.0) * px); vP = q * (r + 3.0 * px);
+  float c = cos(aLook.x), s = sin(aLook.x);
+  vec2 w = (aSpot.xy + vec2(vP.x * c - vP.y * s, vP.x * s + vP.y * c) - uCam.xy) * uCam.z / uView * 2.0;
+  gl_Position = vec4(w.x, -w.y, 0, 1); vL = aLook; vR = r; vPx = px;
+}`;
+export const fossilFS = HEAD + NOISE + `
+in vec2 vP; flat in vec4 vL; flat in vec2 vR; in float vPx; out vec4 o;
+void main() {
+  vec2 n = vP / vR; float e = length(n), px = vPx / vR.y, wob = 0.10 * (noise(n * 2.3 + vL.z * 40.0) - 0.5);
+  float inside = smoothstep(1.0 + px, 1.0 - px, e + wob), halo = vL.y * smoothstep(1.0 + 3.0 * px, 1.0 + px, e) * (1.0 - inside);
+  if (inside < 0.01 && halo < 0.01) discard;
+  float rim = smoothstep(0.55, 0.95, e), lit = -n.y * rim;               // raised edge catches the light
+  float ribs = 0.5 + 0.5 * sin(e * 15.0 + vL.z * 9.0);
+  vec3 c = mix(vec3(0.47, 0.40, 0.30), vec3(0.70, 0.62, 0.48), rim) * (0.80 + 0.14 * ribs + 0.34 * lit) * (0.86 + 0.28 * noise(vP * 1.1 + vL.z * 17.0));
+  c = mix(c, vec3(0.98, 0.90, 0.62), vL.y * 0.42);
+  float a = inside * mix(0.90, 0.97, rim);
+  o = vec4(c * a + vec3(0.95, 0.90, 0.66) * halo, max(a, halo));
 }`;

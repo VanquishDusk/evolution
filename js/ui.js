@@ -33,7 +33,7 @@ export class Panels {
   page(name) { return $(`[data-page="${name}"]`); }
 
   reset() {
-    this.history = []; this.keepEvery = 1; this.skipped = 0; this.last = null; this.cellId = -1; this.focus = -1; this.cellTab(false);
+    this.history = []; this.keepEvery = 1; this.skipped = 0; this.last = null; this.cellId = -1; this.focus = -1; this.fossilTold = ''; this.cellTab(false); this.fossilTab(false);
     for (const p of document.querySelectorAll('.page')) p.replaceChildren();
     this.speciesRows = new Map(); this.firstCount = -1;
   }
@@ -47,6 +47,29 @@ export class Panels {
   }
 
   cellTab(on) { $('[data-tab="cell"]').hidden = !on; if (!on && this.tab === 'cell') this.show('species'); }
+
+  fossilTab(on) { $('[data-tab="fossil"]').hidden = !on; if (!on && this.tab === 'fossil') this.show('species'); }
+
+  /** What a tapped fossil was, as far as the rock can tell. */
+  fossil(f, open) {
+    if (!f) { this.fossilTab(false); this.fossilTold = ''; return; }
+    const told = JSON.stringify([f.id, f.name, f.died, f.on, f.heirs, f.same]);
+    if (told !== this.fossilTold) {
+      this.fossilTold = told;
+      const who = el('div', { className: 'who' }, el('span', { className: f.name ? 'latin' : '', textContent: f.name ? (f.exact ? f.name : `Close to ${f.name}`) : 'Unnamed kind' }));
+      const xs = f.cells.map((c) => c[0]), mid = (Math.min(...xs) + Math.max(...xs)) / 2, ys = f.cells.map((c) => c[1]), my = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const print = svg('svg', { class: 'print', viewBox: '-140 -70 280 140', role: 'img', 'aria-label': `Print of ${f.n} ${f.n === 1 ? 'cell' : 'cells'}` }), k = Math.min(9, 120 / (Math.max(...f.cells.map((c) => Math.abs(c[0] - mid) + c[2]))), 60 / Math.max(...f.cells.map((c) => Math.abs(c[1] - my) + c[2])));
+      for (const c of f.cells) for (const [r, o, fill, up] of [[1, 1, '#2a241d', 1.2], [0.96, 1, '#a08c6c', 0], [0.7, 0.55, '#7d6c52', 0]]) print.append(svg('circle', { cx: ((c[0] - mid) * k).toFixed(1), cy: ((c[1] - my) * k + up).toFixed(1), r: (c[2] * k * r * 0.95).toFixed(1), fill, opacity: o }));
+      const heirs = f.heirs.length ? `Living species that came from it: ${f.heirs.slice(0, 4).join(', ')}${f.heirs.length > 4 ? ` and ${f.heirs.length - 4} more` : ''}.` : f.died < 0 ? 'Its kind is still alive.' : f.on ? 'Its line lives on in forms too rare to name.' : 'Its line died out and left no descendants.';
+      const dl = el('dl');
+      for (const [a, b] of [['Buried alive on', `Day ${num(day(f.tick))}`], ['Cells', num(f.n)], ['Lived on', ['Light', 'Sulfide', 'Dead matter', 'Living prey'][f.live]], ['Its kind', f.died < 0 ? 'Still alive' : `Gone since day ${num(day(f.died))}`], ['Fossils like this', num(f.same)]]) dl.append(el('dt', { textContent: a }), el('dd', { textContent: b }));
+      const kids = [who, el('p', { className: 'line', textContent: 'A mudslide covered it, and the mud became rock. Deeper fossils are older.' }), print, dl, el('p', { className: 'lead', textContent: heirs })];
+      kids.at(-1).style.marginTop = '12px';
+      if (f.speciesId >= 0) kids.push(el('button', { className: 'wide', textContent: 'Show in the family tree', onclick: () => this.on.tree(f.speciesId) }));
+      this.page('fossil').replaceChildren(...kids);
+    }
+    if (open) { this.fossilTab(true); this.show('fossil'); }
+  }
 
   info(m) {
     const c = m.census; c.errors = c.mutation * c.genome;
@@ -169,6 +192,9 @@ export class Panels {
     f.s.onpointerleave = () => { tip?.remove(); bar?.remove(); tip = null; };
   }
 
+  /** Light up a species in the ocean and in the list. */
+  showSpecies(id) { this.focus = id; this.show('species'); if (innerWidth <= 760) document.body.classList.add('closed'); this.on.focus(id); }
+
   select(id) {
     this.cellId = id; this.built = -1; this.gone = false;
     this.cellTab(id >= 0);
@@ -218,7 +244,8 @@ export class Panels {
       return b;
     });
     setTimeout(() => this.body({ id: c.id, body: c.body }));
-    page.replaceChildren(el('div', { className: 'who' }, u.name, u.follow), u.line, ...meters, u.mapHead, u.map, el('h3', { textContent: 'Energy comes from' }), u.split, u.income, dl,
+    u.kin = el('button', { className: 'wide', textContent: 'Show in the family tree', onclick: () => this.on.tree(this.last.selected?.kin ?? c.kin) });
+    page.replaceChildren(el('div', { className: 'who' }, u.name, u.follow), u.line, ...meters, u.kin, u.mapHead, u.map, el('h3', { textContent: 'Energy comes from' }), u.split, u.income, dl,
       el('h3', { textContent: `${c.genes.length} genes` }), ...genes, el('h3', { textContent: `DNA, ${num(c.dna.length)} bases` }), el('p', { className: 'lead', textContent: 'Bright letters are genes. The rest is junk that mutation can turn into something.' }), dna);
   }
 

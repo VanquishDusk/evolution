@@ -6,6 +6,7 @@ import { makeRng } from './rng.js';
 import { Environment, FIELD_STEP } from './environment.js';
 import { phenotype, replicate, firstGenome, divergence, dnaString, KINDS, CHANNELS } from './genome.js';
 import { SpeciesBook } from './species.js';
+import { Record } from './record.js';
 import { MAX_BODY, attach, grown, moveBodies, travel, removeCell, budSite } from './bodies.js';
 
 export const EMPTY = 0, ALIVE = 1, DEAD = 2;
@@ -22,6 +23,7 @@ export class World {
     this.rng = makeRng(seed);
     this.env = new Environment(this.rng);
     this.species = new SpeciesBook(makeRng(seed ^ 0x5bd1e995));
+    this.record = new Record(seed);
     this.tick = 0;
     this.nextId = 1;
     this.grazed = 0; this.births = 0; this.deaths = 0; this.eaten = 0;
@@ -112,7 +114,7 @@ export class World {
     if (t % CROWD_EVERY === 0) this.jostle();
     this.live();
     moveBodies(this);
-    if (t % 60 === 0) { env.stepClimate(60, this.alive); this.observe(); }
+    if (t % 60 === 0) { env.stepClimate(60, this.alive); if (this.rng() < 60 / P.slideEvery * (0.5 + 0.5 * env.volcano)) this.mudslide(); this.observe(); this.record.observe(this); }
     this.tick++;
   }
 
@@ -454,6 +456,32 @@ export class World {
     this.species.leave(this.sp[i], this.tick);
   }
 
+  /** Mud slumps over a stretch of sea floor and buries whatever lies there. The best fossils on Earth began this way. */
+  mudslide() {
+    const { rng, env, state } = this, half = 40 + rng() * 70, deep = 20 + rng() * 45;
+    const near = (a, b) => Math.abs(a - b - W * Math.round((a - b) / W));
+    let x = -1;
+    for (let k = 0; k < 12 && x < 0; k++) { // mud does not settle on cliffs, and vents blow themselves clear
+      const at = rng() * W;
+      if (Math.abs(env.floorAt(at + half) - env.floorAt(at - half)) < half * 1.3 && env.vents.every((v) => near(v.x, at) > half + 110)) x = at;
+    }
+    if (x < 0) return;
+    const under = (i) => near(this.x[i], x) < half && this.y[i] + this.r[i] > env.floorAt(this.x[i]) - deep;
+    const lost = [];
+    for (const B of this.bodies) { let n = 0; for (const i of B.cells) if (under(i)) n++; if (n >= B.cells.length * 0.6) lost.push([...B.cells]); } // a body mostly above the mud pulls free
+    for (let i = 0; i < this.top; i++) if (state[i] !== EMPTY && !this.bodyOf[i] && under(i)) lost.push([i]);
+    for (const cells of lost) {
+      if (state[cells[0]] === ALIVE) this.record.press(this, cells, this.x[cells[0]]);
+      for (const i of cells) {
+        if (state[i] === ALIVE) { removeCell(this, i); this.alive--; this.deaths++; this.corpses++; this.species.leave(this.sp[i], this.tick); }
+        // The remains rot in the mud and feed the sea floor; only the print stays in the rock.
+        env.mat[Math.min(MX - 1, (this.x[i] / W * MX) | 0)] += this.m[i] + this.b[i] + this.n[i] + this.gut[i];
+        this.m[i] = this.b[i] = this.n[i] = this.gut[i] = this.E[i] = 0; this.anchored[i] = 0; this.clear(i);
+      }
+    }
+    this.record.slide = { x, half, deep, tick: this.tick };
+  }
+
   clear(i) { this.state[i] = EMPTY; this.corpses--; this.dna[i] = this.body[i] = null; this.free.push(i); }
 
   /** Everything made of matter, for checking that none is created or lost. */
@@ -621,7 +649,7 @@ export class World {
     for (let p = s.established ? s : this.species.ancestorOf(s); p; p = this.species.ancestorOf(p)) line.push(p.name);
     const sum = this.incL[i] + this.incS[i] + this.incO[i] + this.incP[i] || 1;
     return {
-      id: this.id[i], species: s.established ? s.name : null, speciesId: s.id, line, color: f.color,
+      id: this.id[i], species: s.established ? s.name : null, speciesId: s.id, kin: s.established ? s.id : this.species.ancestorOf(s)?.id ?? 0, line, color: f.color,
       age: this.tick - this.born[i], gen: this.gen[i], mass: this.m[i], divide: f.divide, energy: this.E[i] / (this.storeCap[i] * this.m[i]), health: this.health[i],
       income: [this.incL[i] / sum, this.incS[i] / sum, this.incO[i] / sum, this.incP[i] / sum], depth: this.y[i], temp: this.env.temp[((this.y[i] / CELL) | 0) * GX + ((this.x[i] / CELL) | 0)],
       body: this.sketch(i), anchored: !!this.anchored[i], speed: this.bodyOf[i] ? travel(this.bodyOf[i]) : f.speed * (this.r[i] / 5), topt: f.topt, mutation: f.mutation * f.size, growth: f.growth,

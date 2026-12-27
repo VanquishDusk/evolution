@@ -23,12 +23,14 @@
     <button role="tab" data-tab="firsts" aria-selected="false">Firsts</button>
     <button role="tab" data-tab="trends" aria-selected="false">Trends</button>
     <button role="tab" data-tab="cell" aria-selected="false" hidden>Cell</button>
+    <button role="tab" data-tab="fossil" aria-selected="false" hidden>Fossil</button>
     <button class="close" id="panel-close" aria-label="Hide panel"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
   </div>
   <div class="page" data-page="species"></div>
   <div class="page" data-page="firsts" hidden></div>
   <div class="page" data-page="trends" hidden></div>
   <div class="page" data-page="cell" hidden></div>
+  <div class="page" data-page="fossil" hidden></div>
 </aside>
 
 <div id="note" hidden><p></p><button></button></div>
@@ -43,10 +45,22 @@
       <option value="0">Natural</option><option value="1">Light</option><option value="2">Dead matter</option><option value="3">Minerals</option><option value="4">Sulfide</option><option value="5">Heat</option><option value="6">Oxygen</option>
     </select>
   </label>
-  <button id="fit">Whole ocean</button>
-  <button id="fresh">New world</button>
+  <button id="fit"><span class="long">Whole </span>ocean</button>
+  <button id="tree-open"><span class="long">Family </span>tree</button>
+  <button id="fresh">New<span class="long"> world</span></button>
   <button id="panel-open">Details</button>
 </div>
+
+<section id="tree" role="dialog" aria-modal="true" aria-label="Family tree" hidden>
+  <header>
+    <div><h2>Family tree</h2><p id="tree-sum">Collecting the first records.</p></div>
+    <div class="seg" role="group" aria-label="Which species"><button data-lines="all" aria-pressed="true">Everyone</button><button data-lines="living" aria-pressed="false">Living lines</button></div>
+    <button id="tree-close" class="icon" aria-label="Close family tree"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </header>
+  <div id="tree-scroll" tabindex="0" aria-label="Species through time. Use the up and down arrow keys to step through them."></div>
+  <div id="tree-card" aria-live="polite" hidden></div>
+  <div id="tree-tip" hidden></div>
+</section>
 
 <dialog id="new">
   <form method="dialog">

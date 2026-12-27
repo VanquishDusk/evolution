@@ -7,16 +7,18 @@ const FRAME_MS = 30, INFO_MS = 250, FIELD_MS = 160, SLICE_MS = 22;
 
 let world = null, speed = 1, last = 0, owed = 0, selected = -1, epoch = 0;
 let buffers = [], lastFrame = 0, lastFrameTick = -1, lastInfo = 0, lastFields = 0, lastBody = 0, force = false;
-let rateTicks = 0, rateAt = 0, rate = 0, nextSample = 0;
+let rateTicks = 0, rateAt = 0, rate = 0, nextSample = 0, treeOpen = false, lastTree = 0, lastRock = 0, fossil = -1, sentFossils = '';
 
 self.onmessage = ({ data }) => {
   if (data.t === 'start') {
     world = new World(data.seed);
     epoch = data.epoch; selected = -1; owed = 0; lastFrameTick = -1; nextSample = 0; force = true; last = performance.now();
     postMessage({ t: 'world', epoch, seed: data.seed, floor: world.env.floor, vents: world.env.vents.map(({ x, y, power }) => ({ x, y, power })) });
-    lastInfo = lastFields = 0;
+    lastInfo = lastFields = lastTree = lastRock = 0; fossil = -1; sentFossils = '';
   } else if (data.t === 'speed') { speed = data.v; owed = 0; }
   else if (data.t === 'buffer') buffers.push(data.buffer);
+  else if (data.t === 'tree') { treeOpen = data.on; lastTree = 0; }
+  else if (data.t === 'fossil') { fossil = data.id; if (fossil >= 0) sendFossil(); }
   else if (data.t === 'select') { selected = data.id; force = true; lastInfo = 0; }
 };
 
@@ -37,6 +39,8 @@ function loop() {
       const i = world.find(selected); lastBody = now;
       if (i >= 0) postMessage({ t: 'body', epoch, id: selected, body: world.sketch(i) });
     }
+    if (now - lastRock > 900 && (speed > 0 || !lastRock)) { sendRock(); lastRock = now; }
+    if (treeOpen && now - lastTree > 900 && (speed > 0 || !lastTree)) { postMessage({ t: 'tree', epoch, data: world.record.tree(world) }); lastTree = now; }
     if (now - lastInfo > INFO_MS && (speed > 0 || !lastInfo)) { sendInfo(); lastInfo = now; }
   }
   last = now;
@@ -91,6 +95,21 @@ function sendFields() {
   }
   postMessage({ t: 'fields', epoch, data: out, low, air: e.air, rust: e.rust / e.water }, [out.buffer, low.buffer]);
 }
+
+/** The rock record: what was laid down when, newest first, and the fossils pressed into it. */
+function sendRock() {
+  const R = world.record, n = R.n, S = 512, strata = new Uint8Array(S * 4), q = (v) => (v >= 1 ? 255 : (v * 255) | 0), per = R.every / 300;
+  for (let k = 0; k < S && n; k++) {
+    const i = Math.min(n - 1, Math.floor((1 - (k + 0.5) / S) * n));
+    strata[k * 4] = q(Math.sqrt(R.rust[i] / per / 170)); strata[k * 4 + 1] = q(R.ice[i]); strata[k * 4 + 2] = q(Math.sqrt(R.burial[i] / per / 28)); strata[k * 4 + 3] = q(R.oxygen[i]);
+  }
+  const m = { t: 'rock', epoch, strata, tick: world.tick, slide: R.slide }, key = `${R.found}/${R.fossils.length}`;
+  if (key !== sentFossils) { sentFossils = key; m.fossils = R.fossils.map((f) => ({ id: f.id, tick: f.tick, x: f.x, cells: f.cells })); }
+  postMessage(m);
+  if (fossil >= 0) sendFossil();
+}
+
+function sendFossil() { postMessage({ t: 'fossil', epoch, id: fossil, info: world.record.describe(world, fossil) }); }
 
 function sendInfo() {
   const c = world.census(), sample = world.tick >= nextSample;

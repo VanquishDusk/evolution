@@ -10,6 +10,7 @@ export const GY = H / CELL;
 export const MAX_CELLS = 9000;  // memory limit, not an ecological one: nutrients should cap life first
 export const MX = 256;          // columns of the sea-floor food layer
 export const TICKS_PER_SECOND = 30;
+export const ROCK = 130;       // thickness of the layered rock under the sea floor: the whole history of the world, squeezed to fit
 
 export const P = {
   // --- matter -------------------------------------------------------------
@@ -23,6 +24,7 @@ export const P = {
   weathering: 7e-6,      // share of the rock dissolved per tick in a mild climate
   settle: 0.010,         // share of dead matter near the bottom that joins the sea-floor layer, per tick
   stirUp: 0.00025,       // share of that layer washed back into the water, per tick
+  slideEvery: 550,       // ticks between mudslides on the sea floor, somewhere, when volcanoes are normally active
   floorRot: 0.00004,     // share that rots back to minerals, per tick
   burial: 0.000012,      // share buried for good; the oxygen that made it stays behind
 

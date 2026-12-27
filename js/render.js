@@ -1,21 +1,21 @@
 // Draws the ocean and every visible cell. Each cell's look is read off its body:
 // pigments, sulfur grains, reserves, gas, wall and flagella are only there if its genes built them.
-import { W, H, CELL, GX, GY, MX, MAX_CELLS } from './sim/config.js';
+import { W, H, CELL, GX, GY, MX, MAX_CELLS, ROCK, P } from './sim/config.js';
 import { FLOOR_SAMPLES } from './sim/environment.js';
 import { Camera } from './camera.js';
-import { seaVS, seaFS, cellVS, cellFS, tailVS, tailFS, joinVS, joinFS } from './shaders.js';
+import { seaVS, seaFS, cellVS, cellFS, tailVS, tailFS, joinVS, joinFS, fossilVS, fossilFS } from './shaders.js';
 
-const CELL_F = 28, TAIL_F = 12, JOIN_F = 16;
+const CELL_F = 28, TAIL_F = 12, JOIN_F = 16, FOSSIL_F = 8, EARLY = 40 * P.dayLength;
 
 export class Renderer {
   constructor(canvas) {
     const gl = (this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' }));
     if (!gl) throw new Error('webgl2');
     this.canvas = canvas; this.scale = 1;
-    this.sea = this.program(seaVS, seaFS); this.cell = this.program(cellVS, cellFS); this.tail = this.program(tailVS, tailFS); this.join = this.program(joinVS, joinFS); this.where = new Int32Array(MAX_CELLS);
+    this.sea = this.program(seaVS, seaFS); this.cell = this.program(cellVS, cellFS); this.tail = this.program(tailVS, tailFS); this.join = this.program(joinVS, joinFS); this.stone = this.program(fossilVS, fossilFS); this.where = new Int32Array(MAX_CELLS);
     this.empty = gl.createVertexArray();
-    this.cells = this.instances(CELL_F); this.tails = this.instances(TAIL_F); this.joins = this.instances(JOIN_F);
-    this.texA = this.texture(); this.texB = this.texture(); this.texFloor = this.texture(); this.texLow = this.texture(); this.air = 0; this.rust = 0;
+    this.cells = this.instances(CELL_F); this.tails = this.instances(TAIL_F); this.joins = this.instances(JOIN_F); this.prints = this.instances(FOSSIL_F);
+    this.texA = this.texture(); this.texB = this.texture(); this.texFloor = this.texture(); this.texLow = this.texture(); this.texRock = this.texture(); this.fossils = []; this.rockTick = 0; this.slide = null; this.slideAt = -99; this.air = 0; this.rust = 0;
     this.light = null; this.ready = false;
   }
 
@@ -58,9 +58,46 @@ export class Renderer {
   }
 
   setWorld(floor, vents) {
+    this.floor = floor; this.fossils = []; this.rockTick = 0; this.slide = null; this.slideAt = -99;
     const gl = this.gl;
     this.vents = new Float32Array(9); vents.forEach((v, i) => this.vents.set([v.x, v.y, v.power], i * 3));
     this.upload(this.texFloor, FLOOR_SAMPLES, 1, gl.R32F, gl.RED, gl.FLOAT, floor, gl.NEAREST, gl.REPEAT);
+  }
+
+  setRock({ strata, tick, slide, fossils }, now) {
+    const gl = this.gl;
+    this.upload(this.texRock, strata.length / 4, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, strata, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    this.rockTick = tick; if (fossils) this.fossils = fossils;
+    if (slide && slide.tick !== this.slide?.tick) { this.slide = slide; if (tick - slide.tick < 400) this.slideAt = now; }
+  }
+
+  floorAt(x) { const n = this.floor.length, f = (((x % W) + W) % W) / W * n, i = Math.floor(f) % n; return this.floor[i] + (this.floor[(i + 1) % n] - this.floor[i]) * (f - Math.floor(f)); }
+
+  /** Older things lie deeper. The layers squeeze closer as the story gets longer, so all of it always fits. */
+  depthOf(tick) { return ROCK * Math.max(0, this.rockTick - tick) / (this.rockTick + EARLY); }
+
+  /** Where one fossil cell lies: pressed nearly flat along its layer. */
+  bedded(f, c) { return [f.x + c[0], this.floorAt(f.x + c[0]) + this.depthOf(f.tick) + 5 + c[1] * 0.34]; }
+
+  fossilAt(x, y, reach) {
+    let best = null, bd = reach;
+    for (const f of this.fossils) for (const c of f.cells) { const [X, Y] = this.bedded(f, c), d = Math.hypot(Camera.wrap(X - x), Y - y) - c[2] * 0.8; if (d < bd) { bd = d; best = f; } }
+    return best;
+  }
+
+  collectFossils(cam, chosen) {
+    const P0 = this.prints; P0.n = 0;
+    if (!this.floor) return;
+    const hw = cam.w / 2 / cam.zoom + 60, hh = cam.h / 2 / cam.zoom + 30;
+    for (const f of this.fossils) {
+      if (Math.abs(Camera.wrap(f.x - cam.x)) > hw) continue;
+      for (const c of f.cells) {
+        const [X, Y] = this.bedded(f, c); if (Math.abs(Y - cam.y) > hh) continue;
+        const d = this.room(P0, 1), k = P0.n++ * FOSSIL_F;
+        d[k] = cam.x + Camera.wrap(X - cam.x); d[k + 1] = Y; d[k + 2] = c[2]; d[k + 3] = c[2] * 0.5;
+        d[k + 4] = Math.atan2(this.floorAt(X + 4) - this.floorAt(X - 4), 8); d[k + 5] = f.id === chosen ? 1 : 0; d[k + 6] = (f.id * 0.618) % 1; d[k + 7] = f.cells.length > 1 ? 1 : 0;
+      }
+    }
   }
 
   setFields(bytes, { low, air, rust }) {
@@ -80,21 +117,24 @@ export class Renderer {
   }
 
   /** view: { cam, frame, time, day, mode, selected, species } */
-  draw({ cam, frame, time, day, mode, selected, species }) {
+  draw({ cam, frame, time, day, mode, selected, species, fossil = -1 }) {
     const gl = this.gl;
     if (!this.ready || !this.vents) return;
-    this.collect(cam, frame, day, selected, species, mode);
+    this.collect(cam, frame, day, selected, species, mode); this.collectFossils(cam, fossil);
     const vw = this.canvas.width, vh = this.canvas.height, z = cam.zoom * this.ratio;
     gl.viewport(0, 0, vw, vh); gl.disable(gl.BLEND);
     const use = (prog) => { gl.useProgram(prog.p); gl.uniform2f(prog.u.uView, vw, vh); gl.uniform3f(prog.u.uCam, cam.x, cam.y, z); if (prog.u.uTime) gl.uniform1f(prog.u.uTime, time); return prog.u; };
     let u = use(this.sea);
     gl.uniform1f(u.uDay, day); gl.uniform1f(u.uPx, 1 / z); gl.uniform1i(u.uMode, mode); gl.uniform3fv(u.uVents, this.vents);
     gl.uniform2f(u.uPlanet, this.air, this.rust);
-    [this.texA, this.texB, this.texFloor, this.texLow].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
-    gl.uniform1i(u.uA, 0); gl.uniform1i(u.uB, 1); gl.uniform1i(u.uFloor, 2); gl.uniform1i(u.uLow, 3);
+    gl.uniform2f(u.uRock, (this.rockTick + EARLY) / (ROCK * Math.max(1, this.rockTick)), this.rockTick / P.dayLength);
+    const s = this.slide; gl.uniform4f(u.uSlide, s ? s.x : 0, s ? s.half : 1, s ? s.deep : 1, time - this.slideAt);
+    [this.texA, this.texB, this.texFloor, this.texLow, this.texRock].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.uniform1i(u.uA, 0); gl.uniform1i(u.uB, 1); gl.uniform1i(u.uFloor, 2); gl.uniform1i(u.uLow, 3); gl.uniform1i(u.uStrata, 4);
     gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.activeTexture(gl.TEXTURE4); // keep later uploads from disturbing bound units
+    gl.activeTexture(gl.TEXTURE5); // keep later uploads from disturbing bound units
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (this.prints.n) { use(this.stone); this.flush(this.prints, 4); }
     if (this.tails.n) { use(this.tail); this.flush(this.tails, 32); }
     if (this.joins.n) { use(this.join); this.flush(this.joins, 4); }
     u = use(this.cell); gl.uniform1f(u.uGlow, mode > 0 ? 1 : 0); this.flush(this.cells, 4);
