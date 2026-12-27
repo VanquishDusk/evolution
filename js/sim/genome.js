@@ -20,7 +20,7 @@ const value = {};
 for (const a of AMINO) value[a] = (HYDRO[a] + 4.5) / 9;
 
 export const KINDS = [
-  { key: 'photo', name: 'Photosystem', does: 'captures light' },
+  { key: 'photo', name: 'Photosystem', does: 'captures light, using iron or sulfide, or by splitting water' },
   { key: 'chemo', name: 'Sulfide oxidase', does: 'gets energy from vent sulfide' },
   { key: 'organic', name: 'Organic uptake', does: 'eats dissolved dead matter' },
   { key: 'mineral', name: 'Mineral pump', does: 'pulls in raw minerals' },
@@ -33,7 +33,7 @@ export const KINDS = [
   { key: 'chaperone', name: 'Chaperone', does: 'sets preferred temperature' },
   { key: 'repair', name: 'DNA repair', does: 'copies DNA more carefully' },
   { key: 'divisome', name: 'Division control', does: 'sets body size' },
-  { key: 'screen', name: 'Sunscreen pigment', does: 'blocks UV' },
+  { key: 'screen', name: 'Sunscreen pigment', does: 'blocks UV and mops up oxygen damage' },
   { key: 'glue', name: 'Cell glue', does: 'keeps daughters joined and shapes the body' },
   { key: 'muscle', name: 'Muscle fibre', does: 'bends the joint' },
   { key: 'nerve', name: 'Nerve channel', does: 'passes signals and links senses to movement' },
@@ -100,7 +100,7 @@ function applySwitches(genes, step, side) {
   for (const s of genes) {
     if (s.kind !== K.toggle || s.expr < 0.04) continue;
     const [a, b, c, d] = s.p, where = Math.min(3, Math.floor(a * 4));
-    const on = where === 0 ? step === 0 : where === 1 ? step > Math.floor(d * 4) : where === 2 ? step % 2 === 1 : side < 0;
+    const on = where === 0 ? step === 0 : where === 1 ? step > Math.floor(d * 4) : where === 2 ? step % 2 === 1 : side !== 0;
     if (!on) continue;
     const target = Math.min(KINDS.length - 1, Math.floor(b * KINDS.length)), k = Math.pow(c < 0.5 ? 0.1 : 3, Math.min(1, s.expr / 0.2));
     for (const g of genes) if (g.kind === target && g !== s) g.expr *= k;
@@ -117,13 +117,13 @@ export function develop(dna, step = 0, side = 0) {
   for (const g of genes) total += g.expr * (0.6 + 0.4 * g.protein.length / 14);
   const f = {
     genes, size: dna.length, growth: 1 / total,
-    photo: 0, absorb: [0, 0, 0], chemo: 0, chemoK: 0, organic: 0, organicK: 0, mineral: 0, mineralK: 0,
+    photo: 0, split: 0, guard: 0, absorb: [0, 0, 0], chemo: 0, chemoK: 0, organic: 0, organicK: 0, mineral: 0, mineralK: 0,
     thrustX: 0, thrustY: 0, spin: 0, power: 0, tumble: 0, flagella: [], receptors: [],
     mouth: 0, glue: 0, brood: 1, bud: 0, fork: 1, rounds: 0, muscle: 0, muscleAmp: 0, nerve: 0, couple: 1.5, lag: 5, period: 30, sense: 0, grip: false, holdfast: 0, eye: 0,
     density: 0, storage: 0, elong: 1, wall: 0, topt: 0.42, twidth: 0.26, repair: 0, divide: 2, screen: 0,
   };
   let wDiv = 0.12, sDiv = 0.12 * 0.42, wT = 0.12, sT = 0.12 * 0.42, wE = 0.1, sE = 0, wTum = 0, sTum = 0;
-  let sBud = 0, sFork = 0, sRound = 0, sBrood = 0, sBend = 0, nG = 0, nL = 0, nP = 0, nS = 0;
+  let sSplit = 0, sBud = 0, sFork = 0, sRound = 0, sBrood = 0, sBend = 0, nG = 0, nL = 0, nP = 0, nS = 0;
   for (const g of genes) {
     const share = g.expr / total, [a, b, c, d] = g.p;
     g.share = share;
@@ -131,7 +131,7 @@ export function develop(dna, step = 0, side = 0) {
       case K.photo: {
         // Pigments absorb one part of the spectrum best; b slides it red -> green -> blue.
         const amt = share * (0.15 + 0.85 * a);
-        f.photo += amt;
+        f.photo += amt; sSplit += amt * clamp((c - 0.5) / 0.22, 0, 1); // the rare knack of splitting water
         const x = b * 2;
         for (let k = 0; k < 3; k++) f.absorb[k] += amt * Math.exp(-((x - k) * (x - k)) / 0.42);
         break;
@@ -165,6 +165,7 @@ export function develop(dna, step = 0, side = 0) {
       case K.screen: f.screen += share * (0.2 + 0.8 * a); break;
     }
   }
+  if (f.photo) f.split = sSplit / f.photo;
   if (f.chemo) f.chemoK /= f.chemo; if (f.organic) f.organicK /= f.organic; if (f.mineral) f.mineralK /= f.mineral;
   f.divide = 0.75 * Math.pow(16, sDiv / wDiv);   // 0.75 .. 12
   f.topt = clamp(sT / wT, 0, 1);
@@ -177,7 +178,7 @@ export function develop(dna, step = 0, side = 0) {
   f.flagella.length = Math.min(4, f.flagella.length);
   f.wallEff = 1 - Math.exp(-f.wall * 9);
   if (f.glue > 0.006) {
-    f.rounds = Math.round(1 + 6 * (sRound / f.glue));
+    const a = sRound / f.glue, more = Math.max(0, a - 0.6); f.rounds = Math.round(1 + 6 * a + 60 * more * more);   // 1 .. 17
     f.bud = (sBud / f.glue - 0.5) * 1.7 * Math.PI;
     f.brood = Math.min(f.rounds + 1, 1 + Math.floor(5.99 * (sBrood / f.glue))); // young are let go at this many cells
     const k = sFork / f.glue; f.fork = k < 0.52 ? 1 : k < 0.8 ? 2 : 3;
@@ -193,6 +194,7 @@ export function develop(dna, step = 0, side = 0) {
   f.grip = f.holdfast > 0.012;
   for (const q of f.receptors) if (q.channel === 0) f.eye = Math.max(f.eye, Math.abs(q.gain));
   f.screenEff = 1 - Math.exp(-f.screen * 22);
+  f.guard = 1 - Math.exp(-f.screen * 30 - f.repair * 12);
   f.repairEff = 1 - Math.exp(-f.repair * 18);
   f.mutation = P.mutation * (1 - 0.85 * f.repairEff);
   f.speed = P.swimSpeed * Math.hypot(f.thrustX, f.thrustY);
@@ -234,6 +236,7 @@ function traitVector(f) {
     f.topt * 0.8,
     f.rounds ? 0.25 + 0.1 * f.rounds * f.fork : 0, f.rounds ? f.bud * 0.12 : 0,
     Math.min(1, Math.abs(f.muscleAmp) * 2) * 0.4, Math.min(1, f.nerve * 20) * 0.3, f.grip ? 0.4 : 0, f.mouth / s,
+    f.photo > 0.01 ? f.split * 0.45 : 0,
   );
 }
 

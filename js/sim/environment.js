@@ -1,5 +1,5 @@
 // The non-living world: sea floor, vents, currents, light, heat and chemistry.
-import { W, H, CELL, GX, GY, P } from './config.js';
+import { W, H, CELL, GX, GY, MX, P } from './config.js';
 
 const N = GX * GY;
 export const FLOOR_SAMPLES = 640;
@@ -13,7 +13,14 @@ export class Environment {
     this.mineral = new Float32Array(N);
     this.organic = new Float32Array(N);
     this.sulfide = new Float32Array(N);
-    this.temp = new Float32Array(N);
+    this.temp = new Float32Array(N); this.temp0 = new Float32Array(N);
+    this.oxygen = new Float32Array(N); this.iron = new Float32Array(N);
+    this.mat = new Float32Array(MX);      // food lying on the sea floor
+    this.bed = new Int32Array(GX); this.matTop = new Float32Array(GX);
+    this.ice = new Float32Array(GX); this.open = new Float32Array(GX).fill(1);
+    this.rock = P.rock0; this.flour = 0;  // minerals in rock, and ground up under ice
+    this.airO2 = 0; this.rust = 0; this.co2 = 0.75; this.volcano = 1; this.warm = 0.03; this.cover = 0; this.buried = 0;
+    this.pole = rng() * 6.2832;
     this.light = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
     this.scent = new Float32Array(N); // smell of living cells, spreading and fading
     this.uv = new Float32Array(GY);
@@ -24,10 +31,11 @@ export class Environment {
     this.next = new Float32Array(N);
     this.day = 1;
     this.buildFloor();
+    this.findBed();
     this.buildTemperature();
     this.updateFlow(0);
     let water = 0;
-    for (let i = 0; i < N; i++) if (!this.solid[i]) { water++; this.mineral[i] = P.mineral0; this.organic[i] = P.organic0; }
+    for (let i = 0; i < N; i++) if (!this.solid[i]) { water++; this.mineral[i] = P.mineral0; this.organic[i] = P.organic0; this.iron[i] = P.iron0; }
     this.water = water;
     for (let i = 0; i < 1500; i++) this.stepFields(); // let the vents smoke for a while before life begins
     this.updateLight(0);
@@ -37,7 +45,7 @@ export class Environment {
     const { rng, floor } = this, wave = [];
     for (let k = 1; k <= 9; k++) wave.push([k, rng() * 6.283, (k < 3 ? 26 : 58 / k) * (0.6 + rng() * 0.8)]);
     const shelf = rng() * W, shelfW = 330 + rng() * 120, shelfTop = 190 + rng() * 60;
-    const mount = shelf + W * (0.42 + rng() * 0.16), mountTop = 480 + rng() * 260;
+    const mount = shelf + W * (0.42 + rng() * 0.16), mountTop = 330 + rng() * 220;
     const wrap = (d) => d - W * Math.round(d / W);
     for (let i = 0; i < FLOOR_SAMPLES; i++) {
       const x = (i / FLOOR_SAMPLES) * W;
@@ -78,6 +86,63 @@ export class Environment {
     }
   }
 
+  /** Bottom water square of each column, and how high the rock reaches in it. */
+  findBed() {
+    for (let gx = 0; gx < GX; gx++) {
+      let gy = GY - 1; while (gy > 0 && this.solid[gy * GX + gx]) gy--;
+      this.bed[gx] = gy * GX + gx;
+      let top = H; for (let x = 0; x <= CELL; x += 2) top = Math.min(top, this.floorAt(gx * CELL + x));
+      this.matTop[gx] = top;
+    }
+  }
+
+  /** Oxygen in the air, where 1 is about today's level. */
+  get air() { return this.airO2 / P.airSize; }
+
+  /**
+   * The planet's thermostat. Volcanoes add carbon dioxide and warm rain removes it. Methane made by
+   * life keeps a world without oxygen warm. Ice reflects sunlight, so a cold spell can feed itself.
+   */
+  stepClimate(dt, alive) {
+    const { rng } = this, k = dt / P.carbonTime;
+    this.volcano += (1 - this.volcano) * dt / 16000 + rng.normal() * 0.028 * Math.sqrt(dt / 60);
+    this.volcano = Math.min(2.2, Math.max(0.25, this.volcano));
+    const rain = Math.pow(this.co2, 0.3) * Math.exp(3.2 * this.warm) * (1 - 0.92 * this.cover);
+    this.co2 = Math.max(0.05, this.co2 + k * (this.volcano - rain));
+    const methane = P.methane * Math.min(1, alive / 300) / (1 + this.air / 0.03);
+    const target = P.greenhouse * Math.log(this.co2) + methane - P.coolBias - P.albedo * this.cover;
+    this.warm += (target - this.warm) * Math.min(1, dt / 900);
+    const want = Math.min(1, Math.max(0, (-this.warm - 0.05) / 0.11));
+    this.cover += (want - this.cover) * Math.min(1, dt / 2200);
+    for (let gx = 0; gx < GX; gx++) {
+      const lat = 0.5 + 0.5 * Math.cos((gx / GX) * 6.2832 - this.pole); // coldest at the pole, last to freeze opposite
+      this.ice[gx] = this.cover < 0.02 ? 0 : Math.min(1, Math.max(0, (this.cover * 0.9 - (1 - lat)) * 7));
+      this.open[gx] = 1 - 0.93 * this.ice[gx];
+    }
+    for (let gy = 0, c = 0; gy < GY; gy++) { const w = this.warm * (0.35 + 0.65 * Math.exp((-gy * CELL) / 320)); for (let gx = 0; gx < GX; gx++, c++) this.temp[c] = Math.max(0, this.temp0[c] + w); }
+    // Rain on bare rock feeds the sea; ice grinds rock to flour that washes in when it melts.
+    let out = Math.min(this.rock, this.rock * P.weathering * dt * Math.exp(3.2 * this.warm) * (1 - 0.95 * this.cover));
+    this.rock -= out;
+    const grind = Math.min(this.rock, this.rock * P.weathering * 0.8 * dt * this.cover); this.rock -= grind; this.flour += grind;
+    const wash = this.flour * Math.min(1, dt / 5000) * Math.max(0, 1 - this.cover * 2.2); this.flour -= wash; out += wash;
+    for (let gx = 0; gx < GX; gx++) this.mineral[gx] += out / GX;
+    this.airO2 = Math.max(0, this.airO2 - P.airSink * dt * this.volcano * this.air / (0.02 + this.air));
+  }
+
+  /** Dead matter settles onto the floor, where it is stirred up, rots, or is buried. */
+  stepFloor(dt) {
+    const { mat, bed, organic, mineral, oxygen } = this, per = MX / GX;
+    for (let gx = 0; gx < GX; gx++) {
+      const c = bed[gx], fall = organic[c] * P.settle * dt; organic[c] -= fall;
+      for (let k = gx * per; k < (gx + 1) * per; k++) {
+        const q = mat[k], up = q * P.stirUp * dt, rot = q * P.floorRot * dt * (0.4 + 1.6 * Math.min(1, oxygen[c])), sunk = q * P.burial * dt;
+        mat[k] = q + fall / per - up - rot - sunk;
+        organic[c] += up; mineral[c] += rot; this.rock += sunk; this.buried += sunk;
+        oxygen[c] = Math.max(0, oxygen[c] - rot * P.oxygenPer);
+      }
+    }
+  }
+
   floorAt(x) {
     let f = (x / W) * FLOOR_SAMPLES;
     f -= FLOOR_SAMPLES * Math.floor(f / FLOOR_SAMPLES);
@@ -94,7 +159,7 @@ export class Environment {
         const wide = 46 + Math.max(0, dy) * 0.22, tall = dy > 0 ? 170 : 45;
         t += 0.78 * v.power * Math.exp(-(dx * dx) / (wide * wide)) * Math.exp(-(dy * dy) / (tall * tall));
       }
-      this.temp[gy * GX + gx] = Math.min(1.1, t);
+      this.temp[gy * GX + gx] = this.temp0[gy * GX + gx] = Math.min(1.1, t);
     }
   }
 
@@ -130,11 +195,11 @@ export class Environment {
     const { light, shade, solid, uv } = this;
     const s = Math.sin((tick / P.dayLength) * 6.2832);
     this.day = Math.min(1, Math.max(0, 0.5 + s * 1.1));
-    for (let gy = 0; gy < GY; gy++) uv[gy] = Math.exp(-P.uvAbsorb * (gy + 0.5) * CELL);
+    for (let gy = 0; gy < GY; gy++) uv[gy] = Math.exp(-P.uvAbsorb * (gy + 0.5) * CELL) / (1 + 9 * this.air); // oxygen makes ozone
     for (let b = 0; b < 3; b++) {
       const L = light[b], S = shade[b], kw = P.waterAbsorb[b] * CELL, ks = P.biomassShade / CELL;
       for (let gx = 0; gx < GX; gx++) {
-        let I = 1; // share of daylight that gets this far; multiply by .day for the actual light
+        let I = this.open[gx]; // share of daylight that gets this far; multiply by .day for the actual light
         for (let gy = 0; gy < GY; gy++) {
           const c = gy * GX + gx;
           if (solid[c]) { L[c] = 0; I = 0; continue; }
@@ -150,13 +215,26 @@ export class Environment {
     this.transport(this.mineral, 0);
     this.transport(this.organic, P.organicSink);
     this.transport(this.sulfide, 0);
-    const { mineral, organic, sulfide } = this, keep = 1 - P.sulfideLoss * FIELD_STEP, rot = P.organicBreakdown * FIELD_STEP;
+    this.transport(this.oxygen, 0);
+    this.transport(this.iron, 0);
+    const { mineral, organic, sulfide, oxygen, iron, open } = this, keep = 1 - P.sulfideLoss * FIELD_STEP, rot = P.organicBreakdown * FIELD_STEP;
     for (let i = 0; i < N; i++) {
       sulfide[i] *= keep;
       const r = organic[i] * rot;
       organic[i] -= r; mineral[i] += r;
+      const o = oxygen[i];
+      if (o > 0) { // iron rusts and sulfide burns wherever oxygen reaches
+        const a = 0.35 * Math.min(o, iron[i]), b = 0.25 * Math.min(o - a, sulfide[i]);
+        iron[i] -= a; this.rust += a; sulfide[i] -= b;
+        oxygen[i] = Math.max(0, o - a - b - r * P.oxygenPer);
+      }
     }
-    for (const v of this.vents) sulfide[v.cell] += P.ventSulfide * v.power * FIELD_STEP;
+    for (let gx = 0; gx < GX; gx++) { // surface water breathes with the air, except under ice
+      const q = Math.max(-this.airO2 / GX, (oxygen[gx] - this.air) * P.airExchange * FIELD_STEP * open[gx]);
+      oxygen[gx] -= q; this.airO2 += q;
+    }
+    this.stepFloor(FIELD_STEP);
+    for (const v of this.vents) { sulfide[v.cell] += P.ventSulfide * v.power * FIELD_STEP; iron[v.cell] += P.ventIron * v.power * FIELD_STEP; }
   }
 
   // Upwind transport + diffusion written as fluxes between squares, so matter is conserved exactly.

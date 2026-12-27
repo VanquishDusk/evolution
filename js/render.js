@@ -1,6 +1,6 @@
 // Draws the ocean and every visible cell. Each cell's look is read off its body:
 // pigments, sulfur grains, reserves, gas, wall and flagella are only there if its genes built them.
-import { W, H, CELL, GX, GY, MAX_CELLS } from './sim/config.js';
+import { W, H, CELL, GX, GY, MX, MAX_CELLS } from './sim/config.js';
 import { FLOOR_SAMPLES } from './sim/environment.js';
 import { Camera } from './camera.js';
 import { seaVS, seaFS, cellVS, cellFS, tailVS, tailFS, joinVS, joinFS } from './shaders.js';
@@ -15,7 +15,7 @@ export class Renderer {
     this.sea = this.program(seaVS, seaFS); this.cell = this.program(cellVS, cellFS); this.tail = this.program(tailVS, tailFS); this.join = this.program(joinVS, joinFS); this.where = new Int32Array(MAX_CELLS);
     this.empty = gl.createVertexArray();
     this.cells = this.instances(CELL_F); this.tails = this.instances(TAIL_F); this.joins = this.instances(JOIN_F);
-    this.texA = this.texture(); this.texB = this.texture(); this.texFloor = this.texture();
+    this.texA = this.texture(); this.texB = this.texture(); this.texFloor = this.texture(); this.texLow = this.texture(); this.air = 0; this.rust = 0;
     this.light = null; this.ready = false;
   }
 
@@ -63,11 +63,13 @@ export class Renderer {
     this.upload(this.texFloor, FLOOR_SAMPLES, 1, gl.R32F, gl.RED, gl.FLOAT, floor, gl.NEAREST, gl.REPEAT);
   }
 
-  setFields(bytes) {
+  setFields(bytes, { low, air, rust }) {
     const gl = this.gl, half = bytes.length / 2;
     this.light = bytes.subarray(0, half);
     this.upload(this.texA, GX, GY, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, this.light, gl.LINEAR, gl.REPEAT);
     this.upload(this.texB, GX, GY, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bytes.subarray(half), gl.LINEAR, gl.REPEAT);
+    this.upload(this.texLow, MX, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, low, gl.LINEAR, gl.REPEAT);
+    this.air = air; this.rust = rust;
     this.ready = true;
   }
 
@@ -87,10 +89,11 @@ export class Renderer {
     const use = (prog) => { gl.useProgram(prog.p); gl.uniform2f(prog.u.uView, vw, vh); gl.uniform3f(prog.u.uCam, cam.x, cam.y, z); if (prog.u.uTime) gl.uniform1f(prog.u.uTime, time); return prog.u; };
     let u = use(this.sea);
     gl.uniform1f(u.uDay, day); gl.uniform1f(u.uPx, 1 / z); gl.uniform1i(u.uMode, mode); gl.uniform3fv(u.uVents, this.vents);
-    [this.texA, this.texB, this.texFloor].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
-    gl.uniform1i(u.uA, 0); gl.uniform1i(u.uB, 1); gl.uniform1i(u.uFloor, 2);
+    gl.uniform2f(u.uPlanet, this.air, this.rust);
+    [this.texA, this.texB, this.texFloor, this.texLow].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.uniform1i(u.uA, 0); gl.uniform1i(u.uB, 1); gl.uniform1i(u.uFloor, 2); gl.uniform1i(u.uLow, 3);
     gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.activeTexture(gl.TEXTURE3); // keep later uploads from disturbing bound units
+    gl.activeTexture(gl.TEXTURE4); // keep later uploads from disturbing bound units
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (this.tails.n) { use(this.tail); this.flush(this.tails, 32); }
     if (this.joins.n) { use(this.join); this.flush(this.joins, 4); }

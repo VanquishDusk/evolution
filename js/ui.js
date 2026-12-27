@@ -10,6 +10,8 @@ const LIVING = ['Lives on light', 'Lives on sulfide', 'Lives on dead matter', 'H
 const SOURCES = [['light', 'Light', 'var(--light)'], ['sulfide', 'Sulfide', 'var(--sulfide)'], ['dead', 'Dead matter', 'var(--dead)'], ['prey', 'Living prey', 'var(--prey)']];
 const day = (t) => Math.floor(t / P.dayLength) + 1;
 const TRENDS = [
+  ['oxygen', 'Oxygen in the air, % of today', (v) => (v < 0.1 ? '0%' : `${v < 10 ? v.toFixed(1) : num(v)}%`)],
+  ['celsius', 'Temperature at the surface, °C', (v) => `${num(v)}°`],
   ['species', 'Species alive', (v) => num(v)],
   ['share', 'Cells living in bodies, %', (v) => `${num(v)}%`],
   ['largest', 'Cells in the largest body', (v) => num(v)],
@@ -58,6 +60,7 @@ export class Panels {
     $('#s-pop').textContent = `${num(c.pop)} ${c.pop === 1 ? 'cell' : 'cells'}`;
     $('#s-spp').textContent = `${m.species.total} species`;
     $('#s-bod').textContent = c.bodies ? `${num(c.bodies)} ${c.bodies === 1 ? 'body' : 'bodies'}` : ''; $('#s-bod').hidden = !c.bodies;
+    $('#s-oxy').hidden = c.oxygen < 0.1 && c.ice < 5; $('#s-oxy').textContent = [c.oxygen >= 0.1 && `Oxygen ${c.oxygen < 10 ? c.oxygen.toFixed(1) : num(c.oxygen)}%`, c.ice >= 5 && `Ice ${num(c.ice)}%`].filter(Boolean).join(' · ');
     $('#s-day').textContent = `Day ${num(day(c.tick))}`;
     this.render();
   }
@@ -109,15 +112,15 @@ export class Panels {
     const open = page.querySelector('details')?.open;
     const figs = [this.stack(h), ...TRENDS.map(([k, title, fmt]) => this.line(h, k, title, fmt))];
     const pick = Array.from({ length: Math.min(12, h.length) }, (_, i, a) => h[Math.round((i / (Math.min(12, h.length) - 1)) * (h.length - 1))]);
-    const table = el('table', {}, el('tr', {}, ...['Day', 'Light', 'Sulfide', 'Dead m.', 'Prey', 'Species', 'In bodies'].map((t) => el('th', { textContent: t }))),
-      ...pick.map((c) => el('tr', {}, ...[num(day(c.tick)), num(c.light), num(c.sulfide), num(c.dead), num(c.prey), c.species, `${num(c.share)}%`].map((t) => el('td', { textContent: t })))));
+    const table = el('table', {}, el('tr', {}, ...['Day', 'Light', 'Sulfide', 'Dead m.', 'Prey', 'Oxygen', 'Species', 'In bodies'].map((t) => el('th', { textContent: t }))),
+      ...pick.map((c) => el('tr', {}, ...[num(day(c.tick)), num(c.light), num(c.sulfide), num(c.dead), num(c.prey), `${num(c.oxygen)}%`, c.species, `${num(c.share)}%`].map((t) => el('td', { textContent: t })))));
     page.replaceChildren(...figs, el('details', { open: !!open }, el('summary', { textContent: 'Show as a table' }), table));
   }
 
-  frame(h, max, height) {
+  frame(h, max, height, min = 0) {
     const w = 296, L = 34, s = svg('svg', { viewBox: `0 0 ${w} ${height + 16}`, role: 'img' });
-    const x = (i) => L + (i / (h.length - 1)) * (w - L - 4), y = (v) => height - (v / max) * (height - 6);
-    for (const v of [0, max / 2, max]) s.append(svg('line', { x1: L, x2: w, y1: y(v), y2: y(v), stroke: v ? 'rgba(214,235,228,.10)' : 'rgba(214,235,228,.28)' }));
+    const x = (i) => L + (i / (h.length - 1)) * (w - L - 4), y = (v) => height - ((v - min) / (max - min)) * (height - 6);
+    for (const v of min ? [min, 0, max] : [0, max / 2, max]) s.append(svg('line', { x1: L, x2: w, y1: y(v), y2: y(v), stroke: v || min ? 'rgba(214,235,228,.10)' : 'rgba(214,235,228,.28)' }));
     const t0 = svg('text', { x: L, y: height + 13 }), t1 = svg('text', { x: w, y: height + 13, 'text-anchor': 'end' });
     t0.textContent = `Day ${num(day(h[0].tick))}`; t1.textContent = `Day ${num(day(h[h.length - 1].tick))}`; s.append(t0, t1);
     return { s, x, y, w, L, label: (v, text) => { const t = svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = text; s.append(t); } };
@@ -143,8 +146,8 @@ export class Panels {
   }
 
   line(h, key, title, fmt) {
-    const vals = h.map((c) => c[key]), top = nice(Math.max(...vals, 1e-6)), f = this.frame(h, top, 54), n = h.length - 1;
-    f.label(0, '0'); f.label(top, key === 'species' || key === 'genome' ? num(top) : String(+top.toFixed(2)));
+    const vals = h.map((c) => c[key]), top = nice(Math.max(...vals, 1e-6)), low = Math.min(...vals), min = low < 0 ? -nice(-low) : 0, f = this.frame(h, top, 54, min), n = h.length - 1;
+    if (min) f.label(min, String(+min.toFixed(2))); else f.label(0, '0'); f.label(top, key === 'species' || key === 'genome' ? num(top) : String(+top.toFixed(2)));
     const p = svg('path', { d: 'M' + vals.map((v, i) => `${f.x(i).toFixed(1)},${f.y(v).toFixed(1)}`).join('L'), fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round' }); p.style.stroke = 'var(--trend)';
     const dot = svg('circle', { cx: f.x(n), cy: f.y(vals[n]), r: 4, 'stroke-width': 2 }); dot.style.cssText = 'fill:var(--trend);stroke:var(--surface)';
     f.s.append(p, dot); f.s.setAttribute('aria-label', `${title} over time, now ${fmt(vals[n])}`);

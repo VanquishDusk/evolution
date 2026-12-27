@@ -1,7 +1,7 @@
 // The living world. Cells take in energy and matter, pay their running costs, move,
 // divide with copying mistakes, and die. There is no fitness score and no goal:
 // whoever leaves descendants leaves descendants.
-import { W, H, CELL, GX, GY, MAX_CELLS, P } from './config.js';
+import { W, H, CELL, GX, GY, MX, MAX_CELLS, P } from './config.js';
 import { makeRng } from './rng.js';
 import { Environment, FIELD_STEP } from './environment.js';
 import { phenotype, replicate, firstGenome, divergence, dnaString, KINDS, CHANNELS } from './genome.js';
@@ -14,7 +14,7 @@ const BUCKET = 32, BX = W / BUCKET, BY = H / BUCKET;
 const SENSE_EVERY = 2, CROWD_EVERY = 2;
 const FIELDS = ['x', 'y', 'ang', 'spin', 'm', 'b', 'n', 'E', 'health', 'r', 'growth', 'photo', 'aR', 'aG', 'aB', 'chemo', 'chemoK', 'organic', 'organicK', 'mineral', 'mineralK',
   'speed', 'thrustAng', 'power', 'tumble', 'drive', 'density', 'storeCap', 'elong', 'wall', 'screen', 'repair', 'topt', 'twidth', 'divide', 'incL', 'incS', 'incO', 'surf', 'now', 'was', 'idle', 'gut', 'mouth', 'incP',
-  'lx', 'ly', 'la', 'ox', 'oy', 'joint', 'bend', 'act', 'thrust', 'fall', 'tilt'];
+  'lx', 'ly', 'la', 'ox', 'oy', 'joint', 'bend', 'act', 'thrust', 'fall', 'tilt', 'slack', 'split1', 'guard'];
 
 export class World {
   constructor(seed = 1, options = {}) {
@@ -24,13 +24,14 @@ export class World {
     this.species = new SpeciesBook(makeRng(seed ^ 0x5bd1e995));
     this.tick = 0;
     this.nextId = 1;
-    this.births = 0; this.deaths = 0; this.eaten = 0;
+    this.grazed = 0; this.births = 0; this.deaths = 0; this.eaten = 0;
     this.maxGen = 0;
     this.state = new Uint8Array(MAX_CELLS);
     for (const f of FIELDS) this[f] = F32();
     this.id = I32(); this.born = I32(); this.gen = I32(); this.sp = I32(); this.tag = I32(); this.up = I32().fill(-1);
     this.kids = new Uint8Array(MAX_CELLS); this.left = new Uint8Array(MAX_CELLS); this.place = new Uint8Array(MAX_CELLS); this.anchored = new Uint8Array(MAX_CELLS);
     this.young = new Uint8Array(MAX_CELLS); this.nursing = new Uint8Array(MAX_CELLS); this.budCells = new Uint8Array(MAX_CELLS);
+    this.touch = new Uint8Array(MAX_CELLS); this.pressed = new Uint8Array(MAX_CELLS); // resting on the floor; neighbours in the same body
     this.bodyOf = new Array(MAX_CELLS).fill(null); this.bodies = new Set(); this.recN = new Uint8Array(MAX_CELLS);
     this.recCh = new Uint8Array(MAX_CELLS * 4); this.recGain = new Float32Array(MAX_CELLS * 4);
     this.recTau = new Float32Array(MAX_CELLS * 4); this.recMem = new Float32Array(MAX_CELLS * 4);
@@ -78,12 +79,12 @@ export class World {
   /** Start life alone, with the whole growth plan still ahead. */
   single(i, f) {
     this.bodyOf[i] = null; this.up[i] = -1; this.kids[i] = 0; this.young[i] = 0; this.nursing[i] = 0; this.budCells[i] = 1; this.left[i] = f.rounds; this.place[i] = 0; this.anchored[i] = 0;
-    this.joint[i] = this.bend[i] = this.act[i] = this.thrust[i] = this.fall[i] = this.tilt[i] = 0;
+    this.joint[i] = this.bend[i] = this.act[i] = this.thrust[i] = this.fall[i] = this.tilt[i] = this.slack[i] = 0; this.touch[i] = this.pressed[i] = 0;
   }
 
   setBody(i, dna, f) {
     this.dna[i] = dna; this.body[i] = f;
-    this.growth[i] = f.growth; this.photo[i] = f.photo; this.aR[i] = f.absorb[0]; this.aG[i] = f.absorb[1]; this.aB[i] = f.absorb[2];
+    this.growth[i] = f.growth; this.photo[i] = f.photo; this.split1[i] = f.split; this.guard[i] = f.guard; this.aR[i] = f.absorb[0]; this.aG[i] = f.absorb[1]; this.aB[i] = f.absorb[2];
     this.chemo[i] = f.chemo; this.chemoK[i] = f.chemoK; this.organic[i] = f.organic; this.organicK[i] = f.organicK;
     this.mineral[i] = f.mineral; this.mineralK[i] = f.mineralK;
     this.speed[i] = f.speed; this.thrustAng[i] = Math.atan2(f.thrustY, f.thrustX); this.power[i] = f.power; this.tumble[i] = f.tumble;
@@ -111,7 +112,7 @@ export class World {
     if (t % CROWD_EVERY === 0) this.jostle();
     this.live();
     moveBodies(this);
-    if (t % 60 === 0) this.observe();
+    if (t % 60 === 0) { env.stepClimate(60, this.alive); this.observe(); }
     this.tick++;
   }
 
@@ -174,8 +175,10 @@ export class World {
   /** Cell i tries to wrap itself around j. Only size, skin and luck decide. */
   swallow(i, j) {
     const m = this.m[i], other = this.bodyOf[j], prey = other ? other.mass || Infinity : this.m[j];
-    if (prey > m * P.biteSize || this.gut[i] > m * 0.4 || this.dna[i] === this.dna[j]) return false; // clones know their own coat
-    if (this.rng() > this.mouth[i] * P.biteChance * (1 - 0.7 * this.wall[j])) return false;
+    const mine = this.bodyOf[i], reach = mine ? m * Math.sqrt(mine.cells.length) : m; // a body holds bigger prey than one cell can
+    if (prey > reach * P.biteSize || this.gut[i] > m * 0.4 || this.dna[i] === this.dna[j]) return false; // clones know their own coat
+    const air = this.env.oxygen[((this.y[i] / CELL) | 0) * GX + Math.min(GX - 1, (this.x[i] / CELL) | 0)]; // hunting is hard work without oxygen
+    if (this.rng() > this.mouth[i] * P.biteChance * (0.2 + 1.1 * air / (air + P.oxygenHalf)) * (1 - 0.7 * this.wall[j])) return false;
     removeCell(this, j);
     this.gut[i] += this.m[j] + this.b[j] + this.n[j] + this.gut[j];
     this.E[i] = Math.min(this.storeCap[i] * m, this.E[i] + this.E[j] * 0.5);
@@ -188,7 +191,7 @@ export class World {
   live() {
     const { rng, env, tick } = this;
     const { x, y, ang, m, b, n, E, health, r, state } = this;
-    const { mineral, organic, sulfide, temp, light, fx, fy, solid } = env;
+    const { mineral, organic, sulfide, temp, light, fx, fy, solid, oxygen, iron, mat, matTop, open } = env;
     const [LR, LG, LB] = light, uvRow = env.uv, day = env.day;
     const sensing = tick % SENSE_EVERY === 0, top = this.top;
     for (let i = 0; i < top; i++) {
@@ -202,7 +205,8 @@ export class World {
 
       if (st === DEAD) {
         const leak = Math.min(m[i], 0.004 + m[i] * 0.006);
-        m[i] -= leak; organic[c] += leak;
+        m[i] -= leak;
+        if (y[i] > env.floorAt(x[i]) - r[i] - 3) mat[Math.min(MX - 1, (x[i] * MX / W) | 0)] += leak; else organic[c] += leak; // carcasses feed the sea floor
         y[i] += 0.16 + fy[c]; x[i] += fx[c];
         const fl = env.floorAt(x[i]) - r[i] * 0.5;
         if (y[i] > fl) y[i] = fl;
@@ -211,12 +215,13 @@ export class World {
       }
 
       const mass = m[i], S = this.surf[i];
-      const work = Math.max(0, mass - P.overheadMass), stale = mass / P.spreadLimit;
+      const ox = oxygen[c], aer = ox / (ox + P.oxygenHalf); // how much of the good of oxygen this cell can get
+      const work = Math.max(0, mass - P.overheadMass), stale = mass / (P.spreadLimit * (1 + 0.8 * aer));
       const fall = P.sinkSpeed * (r[i] / 5) * (1 + this.wall[i] * 0.8 - this.density[i] * 60);
       const swim = this.speed[i] * (r[i] / 5) * (1 + 0.18 * (this.elong[i] - 1));
       const B = this.bodyOf[i], N = B ? B.cells.length : 1;
       const past = B ? B.speed * Math.sqrt(N) : this.anchored[i] ? 2 * Math.hypot(fx[c], fy[c]) : swim + Math.abs(fall);
-      const skin = S * (1 + Math.min(1, P.stir * past * (r[i] / 5))) * (B ? 1 - 0.06 * (this.kids[i] + 1) : 1);
+      const skin = S * (1 + Math.min(1, P.stir * past * (r[i] / 5))) * (B ? 1 - this.pressed[i] * (0.05 + 0.011 * Math.min(6, this.pressed[i])) : 1);
       const T = temp[c], dT = (T - this.topt[i]) / this.twidth[i], rate = Math.exp(-dT * dT);
       const cap = this.storeCap[i] * mass;
       let e = E[i];
@@ -225,6 +230,10 @@ export class World {
       let gain = 0, auto = 0, earned = 0;
       if (this.photo[i] > 0) {
         gain = (P.photoRate * rate / (1 + stale * stale * 0.5)) * (this.aR[i] * LR[c] + this.aG[i] * LG[c] + this.aB[i] * LB[c]) * day * Math.min(work, S * 1.6);
+        // Without the knack of splitting water, light only pays where there is iron or sulfide to use.
+        const old = 1 - this.split1[i], fe = iron[c], hs = sulfide[c], donor = fe + hs;
+        gain *= this.split1[i] * P.splitCost + old * donor / (donor + 0.05);
+        if (old > 0 && donor > 0) { const used = Math.min(donor * 0.3, gain * old * P.ironUse), q = used / donor; iron[c] -= fe * q; sulfide[c] -= hs * q; env.rust += fe * q; }
         this.incL[i] += (gain - this.incL[i]) * 0.004; auto += this.photo[i];
         e += gain; earned += gain;
       } else this.incL[i] *= 0.996;
@@ -242,6 +251,13 @@ export class World {
         const o = organic[c];
         ate = Math.min(o * 0.3, roomB, P.organicRate * rate * this.organic[i] * skin * (work / mass) * o / (this.organicK[i] + o));
         organic[c] -= ate; b[i] += ate;
+      }
+      if (!B) this.touch[i] = y[i] + r[i] * 1.15 + 2 > matTop[gx] && y[i] + r[i] * 1.15 + 2 > env.floorAt(x[i]) ? 1 : 0;
+      if (this.touch[i] && this.organic[i] > 0 && roomB - ate > 0) {
+        // Digesting the floor through the skin: enzymes leak away from a lone cell, a spread-out body traps them.
+        const k = Math.min(MX - 1, (x[i] * MX / W) | 0), q = mat[k], trap = Math.min(1, 0.12 + 0.24 * (B ? this.pressed[i] : 0));
+        const bite = Math.min(q * 0.2, roomB - ate, P.grazeRate * rate * this.organic[i] * trap * (r[i] / 5) * (work / mass) * q / (P.grazeHalf + q));
+        mat[k] -= bite; b[i] += bite; ate += bite; this.grazed += bite;
       }
       this.incO[i] += (ate * P.respireGain - this.incO[i]) * 0.004;
       let meal = 0;
@@ -263,10 +279,13 @@ export class World {
       if (auto > 0 && n[i] > 0 && e > cap * 0.18) {
         const fix = Math.min(n[i], P.fixRate * auto * work, (e - cap * 0.18) / P.fixCost, Math.max(0, mass * 0.5 - b[i]));
         n[i] -= fix; b[i] += fix; e -= fix * P.fixCost;
+        if (this.split1[i] > 0) oxygen[c] += fix * P.oxygenPer * this.split1[i] * this.incL[i] / (this.incL[i] + this.incS[i] + 1e-9);
       }
       if (e < cap * 0.45 && b[i] > 0) {
         const burn = Math.min(b[i], P.respireRate * mass);
-        b[i] -= burn; e += burn * P.respireGain; mineral[c] += burn;
+        b[i] -= burn; mineral[c] += burn;
+        const air = Math.min(burn * aer, oxygen[c] * 0.3 / P.oxygenPer); oxygen[c] -= air * P.oxygenPer;
+        e += burn * P.respireGain + air * P.oxygenBonus;
       }
       const drive = this.power[i] * mass;
       e -= P.muscleCost * Math.abs(this.act[i] * this.body[i].muscle) * mass + P.maintenance * (B ? mass * Math.pow(B.mass || mass, -0.25) : this.idle[i]) * (1 + 0.05 * (this.elong[i] - 1)) + P.swimCost * drive;
@@ -286,7 +305,8 @@ export class World {
       // --- wear and tear ---
       const armour = 1 - 0.65 * this.wall[i];
       let hurt = P.aging * (1 - 0.6 * this.repair[i]);
-      hurt += P.uvDamage * day * uvRow[gy] * (1 - 0.92 * this.screen[i]) * (5 / r[i]) * (1 - 0.35 * this.repair[i]) / (1 + 0.08 * (N - 1)); // neighbours cast shade
+      hurt += P.uvDamage * day * uvRow[gy] * open[gx] * (1 - 0.92 * this.screen[i]) * (5 / r[i]) * (1 - 0.35 * this.repair[i]) / (1 + 0.08 * (N - 1)); // neighbours cast shade
+      hurt += P.oxygenDamage * Math.min(1.5, ox) * (1 - 0.93 * this.guard[i]);
       if (dT > 1) hurt += P.heatDamage * (dT - 1);
       if (sulfide[c] > 0.4) hurt += (P.sulfideDamage * Math.min(3, sulfide[c])) / (1 + 14 * this.chemo[i]);
       health[i] -= hurt * armour;
@@ -323,7 +343,8 @@ export class World {
         continue;
       }
       if (this.anchored[i]) { ang[i] += (Math.PI / 2 - ang[i]) * 0.05; if (m[i] >= this.divide[i]) this.split(i); continue; }
-      let vx = fx[c], vy = fy[c];
+      const still = Math.min(1, Math.max(0.05, (matTop[gx] - y[i]) / P.stillWater)); // water slows to a stop at the bottom
+      let vx = fx[c] * still, vy = fy[c] * still;
       const wob = P.jitter / (R * 0.2);
       vx += wob * (rng() - 0.5); vy += wob * (rng() - 0.5);
       vy += fall;
@@ -365,7 +386,7 @@ export class World {
     const { rng } = this, f = this.body[i], B = this.bodyOf[i];
     const grow = f.rounds > 0 && this.left[i] > 0 && this.kids[i] < f.fork && (!B || B.cells.length < MAX_BODY);
     // Only the founder and the tips carry young; cells in between pass their food along.
-    if (!grow && f.brood > 1 && this.up[i] >= 0 && this.kids[i] > 0) return;
+    if (!grow && f.brood > 1 && this.up[i] >= 0 && this.kids[i] > 0) { this.renew(i); return; }
     const j = this.slot();
     if (j < 0) { this.full = true; return; }
     this.E[i] -= cost;
@@ -408,6 +429,13 @@ export class World {
     this.species.join(this.sp[j]);
   }
 
+  /** A full-grown cell with nowhere to divide replaces its worn parts instead. */
+  renew(i) {
+    const cost = 0.02 * this.m[i];
+    if (this.health[i] > 0.9 || this.E[i] < cost * 4) return;
+    this.E[i] -= cost; this.health[i] = Math.min(1, this.health[i] + 0.004);
+  }
+
   halve(i, j) {
     for (const k of ['m', 'b', 'n', 'E', 'gut', 'incP']) { this[k][i] *= 0.5; this[k][j] = this[k][i]; }
     // Growth dilutes damage, so dividing cells stay young and idle ones wear out.
@@ -430,7 +458,8 @@ export class World {
 
   /** Everything made of matter, for checking that none is created or lost. */
   totalMatter() {
-    let s = 0;
+    let s = this.env.rock + this.env.flour;
+    for (let k = 0; k < MX; k++) s += this.env.mat[k];
     for (let c = 0; c < GX * GY; c++) s += this.env.mineral[c] + this.env.organic[c];
     for (let i = 0; i < this.top; i++) if (this.state[i]) s += this.m[i] + this.b[i] + this.n[i] + this.gut[i];
     return s;
@@ -451,12 +480,14 @@ export class World {
 
   /** Look at the living world and note anything that has never been seen before. */
   observe() {
-    let light = 0, dead = 0, swim = 0, steer = 0, floats = 0, stores = 0, big = 0, shelf = 0, long = 0, cold = 0, hunt = 0;
+    let light = 0, dead = 0, swim = 0, steer = 0, floats = 0, stores = 0, big = 0, shelf = 0, long = 0, cold = 0, hunt = 0, graze = 0, splits = 0;
     const live = this.alive;
     for (let i = 0; i < this.top; i++) {
       if (this.state[i] !== ALIVE) continue;
       const f = this.body[i], k = this.livelihood(i), moving = f.speed > 0.12;
       if (k === 0 && this.incL[i] > 0.0005) light++; else if (k === 2) dead++; else if (k === 3) hunt++;
+      if (k === 2 && this.touch[i]) graze++;
+      if (k === 0 && this.split1[i] > 0.6) splits++;
       if (moving) swim++;
       if (moving && f.receptors.some((r) => Math.abs(r.gain) > 0.12)) steer++;
       if (f.density > 0.02) floats++;
@@ -480,22 +511,34 @@ export class World {
     const B = this.bodyCensus();
     if (hunt >= n) this.mark('hunt', 'Predators', 'A lineage now lives by swallowing other cells');
     if (B.joined >= n * 2) this.mark('body', 'Bodies', 'Daughter cells now stay joined and live as one');
+    if (B.flat >= n) this.mark('flat', 'Life lying flat', 'Soft bodies now rest on the sea floor');
+    if (B.largest >= 40) this.mark('huge', 'A body of 40 cells', 'Bigger than anything a world without oxygen usually holds');
     if (B.largest >= 12) this.mark('large', 'A body of 12 cells', 'Grown from a single founder cell');
     if (B.mixed >= n) this.mark('mixed', 'Division of labour', 'Cells with the same DNA now do different jobs in one body');
     if (B.muscle >= n) this.mark('muscle', 'Muscle', 'Bodies that move by bending');
     if (B.nerve >= n) this.mark('nerve', 'Nervous systems', 'Signals now pass from cell to cell');
     if (B.forest >= n) this.mark('forest', 'Rooted life', 'Bodies that grip the rock and grow upward');
+    if (graze >= n) this.mark('graze', 'Grazers', 'Cells now feed on the layer of dead matter coating the sea floor');
+    if (splits >= n) this.mark('split', 'Splitting water', 'A new kind of photosynthesis works without iron, and gives off oxygen');
+    const e = this.env;
+    if (e.air > 0.01) this.mark('air', 'Oxygen reaches the air', 'The iron in the sea has mostly rusted out, and the haze begins to clear');
+    if (e.air > 0.4) this.mark('rich', 'Oxygen-rich air', 'Enough to power hunters and big bodies, and to shield the surface from UV');
+    if (e.cover > 0.35) this.mark('ice', 'Ice age', 'Sea ice covers more than a third of the surface');
+    if (e.cover > 0.85) this.mark('snow', 'Snowball', 'Only a strip of open water is left');
+    if (this.seen.has('snow') && e.cover < 0.1) this.mark('thaw', 'The great thaw', 'Volcanic carbon dioxide melts the ice, and ground-up rock feeds the sea');
     if (live === 0) this.mark('end', 'Extinction', 'Every cell has died');
     for (const s of this.species.settle(this.tick, (id) => this.speciesTraits(id))) this.log.push({ type: 'new', id: s.id });
   }
 
   /** Count what bodies are out there. */
   bodyCensus() {
-    const o = { bodies: 0, joined: 0, largest: 0, muscle: 0, nerve: 0, mixed: 0, forest: 0 };
+    const o = { flat: 0, bodies: 0, joined: 0, largest: 0, muscle: 0, nerve: 0, mixed: 0, forest: 0 };
     for (const B of this.bodies) {
       const N = B.cells.length, a = this.body[B.cells[0]];
       o.bodies++; o.joined += N; if (N > o.largest) o.largest = N;
-      let mus = 0, ner = 0, mix = false;
+      let mus = 0, ner = 0, mix = false, down = 0;
+      for (const i of B.cells) down += this.touch[i];
+      if (N > 4 && down >= N * 0.7) o.flat += N;
       for (const i of B.cells) { const f = this.body[i]; if (Math.abs(f.muscleAmp) > 0.12) mus++; if (f.nerve > 0.01) ner++; if (f !== a && !mix) mix = this.species.distance(f.vec, a.vec) > 0.3; }
       if (N > 2 && mus > 1 && travel(B) > 0.05) o.muscle += N; if (N > 2 && ner > 1) o.nerve += N; if (mix) o.mixed += N; if (N > 2 && this.anchored[B.cells[0]]) o.forest += N;
     }
@@ -534,7 +577,7 @@ export class World {
     s.share = s.pop ? (100 * s.joined) / s.pop : 0;
     s.species = 0;
     for (const id of this.species.live) if (this.species.list[id].established) s.species++;
-    s.day = this.env.day;
+    s.day = this.env.day; s.oxygen = 100 * this.env.air; s.ice = 100 * this.env.cover; s.celsius = 15 + 115 * this.env.warm; s.floorFood = this.env.mat.reduce((a, b) => a + b, 0);
     return s;
   }
 

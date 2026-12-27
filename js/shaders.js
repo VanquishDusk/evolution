@@ -15,7 +15,8 @@ export const seaVS = HEAD + `void main() { vec2 p = vec2((gl_VertexID << 1) & 2,
 
 export const seaFS = HEAD + NOISE + `
 uniform vec2 uView; uniform vec3 uCam; uniform float uTime, uDay, uPx; uniform int uMode;
-uniform sampler2D uA, uB, uFloor; uniform vec3 uVents[3];
+uniform sampler2D uA, uB, uFloor, uLow; uniform vec2 uPlanet; // oxygen in the air, iron rusted so far
+uniform vec3 uVents[3];
 out vec4 o;
 float floorAt(float x) {
   float f = fract(x / WW) * 640.0; int i = int(f);
@@ -36,7 +37,8 @@ void main() {
   float fl = floorAt(w.x);
   float wave = sin(w.x * 0.045 + uTime * 0.9) * 1.6 + sin(w.x * 0.021 - uTime * 0.6) * 2.2 + sin(w.x * 0.11 + uTime * 1.7) * 0.5;
   vec2 uv = vec2(w.x / WW, w.y / HH);
-  vec4 a = texture(uA, uv), b = texture(uB, uv);
+  vec4 a = texture(uA, uv), b = texture(uB, uv), low = texture(uLow, vec2(uv.x, 0.5));
+  float ice = low.g; wave *= 1.0 - ice;
   vec3 L = a.rgb * a.rgb;
   float temp = a.a * 1.1, org = b.r * b.r * 3.0, sul = b.g * b.g * 12.0, mnr = b.b * b.b * 2.0;
   float day = uDay;
@@ -47,7 +49,8 @@ void main() {
     else if (uMode == 2) c = ramp(clamp(b.r, 0.0, 1.0), vec3(0.93, 0.42, 0.62));
     else if (uMode == 3) c = ramp(clamp(b.b * 1.05, 0.0, 1.0), vec3(0.45, 0.72, 0.98));
     else if (uMode == 4) c = ramp(clamp(b.g * 1.5, 0.0, 1.0), vec3(0.95, 0.72, 0.22));
-    else c = ramp(clamp(temp, 0.0, 1.0), vec3(0.96, 0.44, 0.28));
+    else if (uMode == 5) c = ramp(clamp(temp, 0.0, 1.0), vec3(0.96, 0.44, 0.28));
+    else c = ramp(b.a, vec3(0.42, 0.93, 0.80));
     if (w.y > fl) c = vec3(0.055, 0.062, 0.064) + 0.02 * noise(w * 0.05);
     if (w.y < wave) c = vec3(0.02, 0.03, 0.035);
     c = mix(c, vec3(0.5, 0.6, 0.6), 0.35 * smoothstep(1.6 / uCam.z + 0.2, 0.0, abs(w.y - fl)));
@@ -60,9 +63,11 @@ void main() {
     shafts = fbm(vec2(q * 0.017, uTime * 0.05)) * fbm(vec2(q * 0.041 + 9.0, uTime * 0.08));
     shafts = smoothstep(0.16, 0.42, shafts) * exp(-w.y / 330.0) * smoothstep(0.0, 14.0, w.y) * day;
   }
-  vec3 lit = L * vec3(0.10, 0.60, 0.44) * mix(0.12, 1.0, day);
+  // Dissolved iron turns the sea green. Without it, clear blue is left.
+  vec3 lit = L * mix(vec3(0.05, 0.47, 0.66), vec3(0.17, 0.62, 0.30), smoothstep(0.02, 0.55, low.b)) * mix(0.12, 1.0, day);
   c = vec3(0.004, 0.020, 0.030) + lit * vec3(0.72, 0.74, 0.86) + vec3(0.13, 0.27, 0.22) * shafts * (0.4 + L.g);
   c += vec3(0.02, 0.045, 0.07) * (1.0 - day) * exp(-w.y / 260.0);
+  c = mix(c, vec3(0.34, 0.11, 0.045) * (0.25 + 0.75 * dot(L, vec3(0.5)) * mix(0.2, 1.0, day)), 0.62 * low.a * smoothstep(0.3, 0.75, fbm(w * vec2(0.014, 0.008) - vec2(0.0, uTime * 0.03)))); // rust clouds
   float murk = fbm(w * 0.011 + vec2(uTime * 0.012, -uTime * 0.02));
   c *= 0.86 + 0.28 * murk;
   // Vents: heat glow and sulfide smoke, from the real temperature and chemistry.
@@ -75,9 +80,19 @@ void main() {
     float sp = specks(w, 9.0, am, uTime) * smoothstep(0.5, 1.6, uCam.z) + specks(w + 31.0, 21.0, am, uTime * 0.7);
     c += vec3(0.50, 0.44, 0.36) * sp * (0.16 + 0.45 * dot(L, vec3(0.333)) * day) ;
   }
+  // The layer of food on the bottom, thicker where more has settled.
+  float thick = low.r * low.r * 11.0 + (noise(w * vec2(0.16, 0.02)) - 0.35) * 5.0 * low.r;
+  if (thick > 0.2 && w.y > fl - thick && w.y < fl + 1.0) {
+    float up = (fl - w.y) / thick;
+    vec3 film = mix(vec3(0.20, 0.17, 0.10), vec3(0.33, 0.31, 0.15), up) * (0.7 + 0.6 * noise(w * vec2(0.5, 0.9))) * (0.45 + 1.5 * dot(L, vec3(0.45)) * mix(0.2, 1.0, day));
+    c = mix(c, film, 0.88 * smoothstep(thick, thick - 0.8 - uPx, fl - w.y));
+  }
   if (w.y > fl - 0.5) {
     float d = w.y - fl, grain = fbm(w * 0.055), strata = fbm(vec2(w.x * 0.006, (w.y + 26.0 * fbm(w * 0.01)) * 0.06));
     vec3 rock = mix(vec3(0.062, 0.068, 0.076), vec3(0.200, 0.172, 0.148), grain * 0.50 + strata * 0.55);
+    // Every bit of iron the oxygen caught is lying here in red bands.
+    float band = smoothstep(0.42, 0.62, noise(vec2(w.x * 0.006, d * 0.16 + 3.0 * noise(w * 0.012))));
+    rock = mix(rock, vec3(0.34, 0.105, 0.06) * (0.6 + 0.7 * grain), band * min(0.75, uPlanet.y * 0.8) * exp(-d / 75.0));
     rock *= 0.55 + 0.45 * exp(-d / 90.0);
     rock *= 0.80 + 0.45 * smoothstep(0.46, 0.60, noise(vec2(w.x * 0.020, (w.y + 40.0 * noise(w * 0.008)) * 0.11)));
     vec3 sun = L * vec3(0.7, 1.15, 1.0) * mix(0.15, 1.0, day);
@@ -91,13 +106,23 @@ void main() {
     c = mix(c, r, smoothstep(-0.5, 0.5 + uPx, d));
   }
   if (w.y < wave + 1.0) {
-    // The young Earth's air: thick methane haze, no blue sky yet.
+    // The young Earth's air is thick methane haze. Oxygen clears it, and the sky turns blue.
     float h = clamp(-w.y / 90.0, 0.0, 1.0);
     vec3 sky = mix(vec3(0.80, 0.56, 0.36), vec3(0.42, 0.30, 0.27), h) * (0.75 + 0.35 * fbm(vec2(w.x * 0.008 + uTime * 0.01, w.y * 0.03)));
+    vec3 blue = mix(vec3(0.62, 0.76, 0.84), vec3(0.20, 0.42, 0.68), h) * (0.88 + 0.2 * fbm(vec2(w.x * 0.006 + uTime * 0.01, w.y * 0.02)));
+    sky = mix(sky, blue, smoothstep(0.01, 0.22, uPlanet.x));
     sky = mix(vec3(0.030, 0.034, 0.050), sky, smoothstep(0.0, 0.9, day));
     c = mix(c, sky, smoothstep(1.0, -uPx - 0.4, w.y - wave));
   }
-  c += vec3(0.35, 0.42, 0.36) * exp(-abs(w.y - wave) / (0.7 + uPx)) * (0.15 + 0.6 * day);
+  if (ice > 0.02) { // sea ice: snow on top, blue and ragged beneath
+    float base = ice * (20.0 + 16.0 * noise(vec2(w.x * 0.03, 2.0)) + 5.0 * noise(vec2(w.x * 0.16, 7.0))), top = -ice * (5.0 + 5.0 * noise(vec2(w.x * 0.02, 5.0)));
+    if (w.y > top && w.y < base) {
+      float q = (w.y - top) / (base - top);
+      vec3 slab = mix(vec3(0.86, 0.92, 0.95), vec3(0.26, 0.50, 0.60), smoothstep(0.12, 1.0, q)) * (0.86 + 0.24 * noise(w * vec2(0.07, 0.3))) * mix(0.14, 0.95, day);
+      c = mix(c, slab, smoothstep(base, base - 1.0 - uPx, w.y) * smoothstep(top, top + 0.6 + uPx, w.y) * 0.96);
+    }
+  }
+  c += (1.0 - ice) * vec3(0.35, 0.42, 0.36) * exp(-abs(w.y - wave) / (0.7 + uPx)) * (0.15 + 0.6 * day);
   c += (hash(gl_FragCoord.xy * 0.013 + fract(uTime)) - 0.5) / 255.0; // hides banding in the deep
   o = vec4(c, 1);
 }`;

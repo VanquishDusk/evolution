@@ -9,11 +9,11 @@
 // actually pushes water; flapping back and forth in place gets it nowhere (Purcell's scallop).
 import { W, CELL, GX, P } from './config.js';
 
-export const MAX_BODY = 48;
+export const MAX_BODY = 240;
 const TAU = Math.PI * 2;
 
 export class Body {
-  constructor(cells) { this.cells = cells; this.px = 0; this.py = 0; this.turn = 0; this.speed = 0; this.vx = 0; this.vy = 0; this.mass = 0; this.phase = 0; this.fresh = true; }
+  constructor(cells) { this.cells = cells; this.px = 0; this.py = 0; this.turn = 0; this.speed = 0; this.vx = 0; this.vy = 0; this.mass = 0; this.phase = 0; this.fresh = true; this.count = 0; }
 }
 
 /** How fast a body gets anywhere, leaving out the wriggling. */
@@ -29,10 +29,10 @@ export function budSite(f, k) {
 
 /** Work out every cell's place relative to the founder, from the founder outward. */
 export function pose(w, B) {
-  const { up, lx, ly, la, r, elong, joint, bend } = w, c = B.cells;
+  const { up, lx, ly, la, r, elong, joint, bend, slack } = w, c = B.cells;
   lx[c[0]] = ly[c[0]] = la[c[0]] = 0;
   for (let k = 1; k < c.length; k++) {
-    const i = c[k], p = up[i], out = la[p] + Math.PI + joint[i] + bend[i];
+    const i = c[k], p = up[i], out = la[p] + Math.PI + joint[i] + bend[i] + slack[i];
     const len = (r[p] * Math.sqrt(elong[p]) + r[i] * Math.sqrt(elong[i])) * 0.86;
     lx[i] = lx[p] + Math.cos(out) * len; ly[i] = ly[p] + Math.sin(out) * len; la[i] = out - Math.PI;
   }
@@ -45,7 +45,7 @@ export function sever(w, c) {
   const cut = new Set([c]), stay = [], go = [];
   for (const i of B.cells) { if (i !== c && cut.has(w.up[i])) cut.add(i); (cut.has(i) ? go : stay).push(i); }
   if (w.young[c]) { w.young[c] = 0; w.nursing[p] = 0; } else w.kids[p]--;
-  w.up[c] = -1; w.joint[c] = 0; w.bend[c] = 0; w.anchored[c] = 0;
+  w.up[c] = -1; w.joint[c] = 0; w.bend[c] = 0; w.slack[c] = 0; w.anchored[c] = 0;
   settle(w, B, stay);
   settle(w, null, go);
 }
@@ -61,13 +61,52 @@ function settle(w, B, cells) {
   for (const i of cells) w.bodyOf[i] = B;
 }
 
-/** Take a dying cell out; whatever hung from it comes loose. */
+const gap = (w, i, j) => { let d = w.x[j] - w.x[i]; d -= W * Math.round(d / W); return Math.hypot(d, w.y[j] - w.y[i]); };
+const touching = (w, i, j) => gap(w, i, j) < (w.r[i] + w.r[j]) * 1.02;
+/** Which individual a cell belongs to: a bud being nursed is not yet its parent's body. */
+const owner = (w, i) => { while (!w.young[i] && w.up[i] >= 0) i = w.up[i]; return i; };
+
+/** Take a dying cell out. Cells pressed together have bonded, so a sheet closes round the hole. */
 export function removeCell(w, i) {
   const B = w.bodyOf[i];
   if (!B) return;
-  for (const c of B.cells.slice()) if (w.up[c] === i) sever(w, c);
-  if (w.up[i] >= 0) sever(w, i);
-  if (w.bodyOf[i]) { w.bodies.delete(w.bodyOf[i]); w.bodyOf[i] = null; }
+  const hung = B.cells.filter((c) => w.up[c] === i);
+  if (!hung.length) { sever(w, i); return; }
+  const own = new Map(B.cells.map((c) => [c, owner(w, c)])), p0 = w.up[i];
+  if (w.young[i]) { w.nursing[p0] = 0; w.young[i] = 0; }
+  const rest = new Set(B.cells); rest.delete(i);
+  const old = new Map([...rest].map((c) => [c, w.up[c]]));
+  w.bodyOf[i] = null; w.up[i] = -1;
+  let first = B;
+  for (const start of [...rest]) {
+    if (!rest.has(start)) continue;
+    // The part left behind starts again from its first cell and re-roots through whatever it touches.
+    if (w.young[start]) { const p = old.get(start); if (p >= 0 && p !== i) w.nursing[p] = 0; w.young[start] = 0; }
+    w.up[start] = -1; w.joint[start] = w.bend[start] = w.slack[start] = 0; if (start !== B.cells[0]) w.anchored[start] = 0;
+    rest.delete(start);
+    const line = [start];
+    for (let k = 0; k < line.length; k++) {
+      const p = line[k], links = [], held = [];
+      for (const c of rest) { if (old.get(c) === p) links.push(c); else if (!w.young[c] && ((old.get(p) === c && !w.young[p]) || (own.get(c) === own.get(p) && touching(w, p, c)))) held.push(c); }
+      for (const c of links) { rest.delete(c); line.push(c); w.up[c] = p; }
+      for (const c of held) {
+        let dx = w.x[c] - w.x[p]; dx -= W * Math.round(dx / W);
+        rest.delete(c); line.push(c); w.up[c] = p; w.bend[c] = w.slack[c] = 0;
+        let q = Math.atan2(w.y[c] - w.y[p], dx) - w.ang[p] - Math.PI; q -= TAU * Math.round(q / TAU); w.joint[c] = q;
+        w.ang[c] = w.ang[p] + q;
+      }
+    }
+    for (const c of line) w.kids[c] = 0;
+    for (const c of line) if (w.up[c] >= 0 && !w.young[c]) w.kids[w.up[c]]++;
+    settle(w, first, line); first = null;
+  }
+}
+
+/** Cells packed inside a body see less water. Count the neighbours pressed against each one. */
+function feelNeighbours(w, B) {
+  const c = B.cells;
+  for (const i of c) w.pressed[i] = 0;
+  for (let a = 1; a < c.length; a++) for (let b = 0; b < a; b++) if (touching(w, c[a], c[b])) { w.pressed[c[a]]++; w.pressed[c[b]]++; }
 }
 
 /** A body cell gained a daughter: if it is part of a young bud that is now big enough, let the bud go. */
@@ -92,7 +131,7 @@ export function attach(w, i, j, young = 0) {
     if (Math.hypot(dx, w.y[c] - y) < (w.r[c] + w.r[j]) * 0.62) return false;
   }
   if (!B) { B = new Body([i]); B.phase = w.rng() * TAU; w.bodyOf[i] = B; w.up[i] = -1; w.bodies.add(B); }
-  B.cells.push(j); B.fresh = true;
+  B.cells.push(j); B.fresh = true; B.count = 0; w.slack[j] = 0;
   w.bodyOf[j] = B; w.up[j] = i; w.kids[j] = 0; w.nursing[j] = 0; w.budCells[j] = 1; w.young[j] = young;
   if (young) w.nursing[i] = 1; else w.kids[i]++;
   w.joint[j] = angle; w.bend[j] = 0; w.act[j] = 0; w.anchored[j] = 0;
@@ -101,7 +140,7 @@ export function attach(w, i, j, young = 0) {
 }
 
 export function moveBodies(w) {
-  const { x, y, ang, r, m, b, n, E, storeCap, up, act, bend, body, lx, ly, la, thrust, fall, drive, anchored, rng, env, tick } = w;
+  const { x, y, ang, r, m, b, n, E, storeCap, up, act, bend, body, lx, ly, la, thrust, fall, drive, anchored, rng, env, tick, slack, touch } = w;
   for (const B of w.bodies) {
     const c = B.cells, N = c.length, root = c[0], fr = body[root];
 
@@ -117,6 +156,8 @@ export function moveBodies(w) {
     }
     B.mass = mass;
 
+    if (B.count-- <= 0) { feelNeighbours(w, B); B.count = 40; }
+
     // Nerves: each cell answers its parent's signal after a delay, plus anything it senses.
     act[root] += (Math.tanh(1.4 * Math.sin((tick / fr.period) * TAU + B.phase) + fr.sense * drive[root]) - act[root]) / fr.lag;
     for (let k = 1; k < N; k++) {
@@ -124,6 +165,7 @@ export function moveBodies(w) {
       act[i] += (Math.tanh(f.couple * act[up[i]] + f.sense * drive[i]) - act[i]) / f.lag;
       const stroke = (f.muscleAmp * act[i] - bend[i]) * 0.35, price = P.strokeCost * stroke * stroke * m[i];
       if (price < E[i]) { bend[i] += stroke; E[i] -= price; }   // a starved muscle goes limp
+      drape(w, i, up[i]);
     }
 
     // Remember the old shape, take the new one, and see how each cell moved.
@@ -131,15 +173,18 @@ export function moveBodies(w) {
     for (let k = 0; k < N; k++) { const i = c[k]; w.ox[i] = lx[i]; w.oy[i] = ly[i]; }
     pose(w, B);
     const ca = Math.cos(ang[root]), sa = Math.sin(ang[root]), sheltered = Math.pow(N, -0.35), row = Math.pow(N, -P.crowdedTails);
-    let a11 = 0, a12 = 0, a22 = 0, a13 = 0, a23 = 0, a33 = 0, b1 = 0, b2 = 0, b3 = 0, wx = 0, wy = 0;
+    let a11 = 0, a12 = 0, a22 = 0, a13 = 0, a23 = 0, a33 = 0, b1 = 0, b2 = 0, b3 = 0, wx = 0, wy = 0, motor = 0, rest = 0;
     for (let k = 0; k < N; k++) {
       const i = c[k], X = lx[i] * ca - ly[i] * sa, Y = lx[i] * sa + ly[i] * ca;
       let ux = lx[i] - w.ox[i], uy = ly[i] - w.oy[i];
       const jump = Math.hypot(ux, uy); if (jump > 20) { ux *= 20 / jump; uy *= 20 / jump; } // only guards against numerical accidents: clipping a real stroke would stop bodies swimming
-      const gx = Math.min(GX - 1, (x[i] / CELL) | 0), g = ((y[i] / CELL) | 0) * GX + gx, fx = env.fx[g], fy = env.fy[g];
+      const gx = Math.min(GX - 1, (x[i] / CELL) | 0), g = ((y[i] / CELL) | 0) * GX + gx, still = Math.min(1, Math.max(0.05, (env.matTop[gx] - y[i]) / P.stillWater)), fx = env.fx[g] * still, fy = env.fy[g] * still;
       const vx = ux * ca - uy * sa - fx, vy = ux * sa + uy * ca - fy, h = ang[root] + la[i], ex = Math.cos(h), ey = Math.sin(h);
+      // The bottom pushes back on whatever rests on it, which tips a leaning body over.
+      let prop = 0; if (touch[i]) { rest++; prop = Math.min(0.4, Math.max(0, y[i] - env.floorAt(x[i]) + r[i] * 0.95) * 0.12); }
       const c0 = r[i] * 0.2, along = c0 * sheltered, side = along * P.sideDrag, A = side + (along - side) * ex * ex, C = side + (along - side) * ey * ey, D = (along - side) * ex * ey;
-      const t = h + w.thrustAng[i], Fx = thrust[i] * row * c0 * Math.cos(t) - A * vx - D * vy, Fy = thrust[i] * row * c0 * Math.sin(t) + fall[i] * c0 - D * vx - C * vy;
+      const t = h + w.thrustAng[i], Fx = thrust[i] * row * c0 * Math.cos(t) - A * vx - D * vy, Fy = thrust[i] * row * c0 * Math.sin(t) + (fall[i] - prop) * c0 - D * vx - C * vy;
+      motor += thrust[i] + Math.abs(bend[i]) * 0.2;
       a11 += A; a12 += D; a22 += C; a13 += -A * Y + D * X; a23 += -D * Y + C * X;
       a33 += X * (-D * Y + C * X) - Y * (-A * Y + D * X) + along * r[i] * r[i];
       b1 += Fx; b2 += Fy; b3 += X * Fy - Y * Fx; wx += fx; wy += fy;
@@ -156,10 +201,10 @@ export function moveBodies(w) {
       B.vx += (sx - B.vx) * 0.015; B.vy += (sy - B.vy) * 0.015; // averaged over a few strokes
       B.speed += (Math.hypot(sx, sy) - B.speed) * 0.05;
       const d = drive[root];
-      if (B.speed > 0.03 && rng() < w.tumble[root] * Math.exp(d > 2.5 ? -2.5 : d < -2.5 ? 2.5 : -d)) B.turn += (rng() - 0.5) * 0.9 / Math.sqrt(N);
+      if (B.speed > 0.03 && motor > 0.02 * N && rng() < w.tumble[root] * Math.exp(d > 2.5 ? -2.5 : d < -2.5 ? 2.5 : -d)) B.turn += (rng() - 0.5) * 0.9 / Math.sqrt(N);
       let steer = 0; for (let k = 0; k < N; k++) steer += w.tilt[c[k]];
       if (steer) { steer *= P.steer * Math.min(1, B.speed * 4); B.turn += steer > 0.012 ? 0.012 : steer < -0.012 ? -0.012 : steer; }
-      B.turn *= 0.88; om += B.turn + (rng() - 0.5) * 0.1 / N;
+      B.turn *= 0.88; om += B.turn + (rng() - 0.5) * (rest ? 0.02 : 0.1) / N;
       ox += B.px / N; oy += B.py / N;            // shoves from neighbours, felt by the whole body
     }
     B.px = B.py = 0;
@@ -178,9 +223,33 @@ export function moveBodies(w) {
     else if (lift > 0 && fr.grip && y[root] > env.floorAt(x[root]) - r[root] - 1.5) anchored[root] = 1;
     const shift = sink > 0 ? sink : -Math.min(lift, 3);
     if (shift) for (let k = 0; k < N; k++) y[c[k]] += shift;
-    for (let k = 0; k < N; k++) { const i = c[k]; if (y[i] < 1) y[i] = 1; const fl = env.floorAt(x[i]) - 0.5; if (y[i] > fl) y[i] = fl; }
+    for (let k = 0; k < N; k++) { const i = c[k]; if (y[i] < 1) y[i] = 1; const fl = env.floorAt(x[i]); if (y[i] > fl - 0.5) y[i] = fl - 0.5; touch[i] = y[i] > fl - r[i] * 1.15 - 2 ? 1 : 0; }
 
-    // Weak glue tears.
-    for (let k = N - 1; k > 0; k--) if (rng() < P.tear * Math.exp(-body[up[c[k]]].glue * 60)) { sever(w, c[k]); break; }
+    // Weak glue tears. Tough, collagen-like glue takes oxygen to make. Cells pressed against others are held anyway.
+    for (let k = N - 1; k > 0; k--) {
+      const i = c[k], air = env.oxygen[((y[i] / CELL) | 0) * GX + Math.min(GX - 1, (x[i] / CELL) | 0)];
+      if (rng() < P.tear * Math.exp(-body[up[i]].glue * (45 + 130 * air / (air + 0.25)))) {
+        if (N > 3 && c.some((o) => o !== i && o !== up[i] && up[o] !== i && touching(w, i, o) && owner(w, o) === owner(w, i))) continue;
+        sever(w, i); break;
+      }
+    }
   }
+}
+
+/** Soft bodies sag: a cell hanging off one that rests on the bottom slowly comes down beside it. */
+function drape(w, i, p) {
+  const { x, y, slack, env } = w;
+  const low = env.floorAt(x[p]) - y[p] < w.r[p] * 2.4;
+  if (low && w.fall[i] > 0) {
+    let dx = x[i] - x[p]; dx -= W * Math.round(dx / W);
+    const g = w.up[p]; let dg = 0; if (g >= 0) { dg = x[g] - x[p]; dg -= W * Math.round(dg / W); }
+    if (g < 0 || dg * dx < 0) { // never folded back under its own parent
+      const reach = (w.r[p] + w.r[i]) * 0.86, side = dx < 0 ? -1 : 1;
+      const aim = Math.atan2(env.floorAt(x[p] + side * reach) - w.r[i] * 0.85 - y[p], side * reach);
+      let q = aim - Math.atan2(y[i] - y[p], dx); q -= TAU * Math.round(q / TAU);
+      slack[i] += Math.max(-P.sag, Math.min(P.sag, q * 0.1)); if (slack[i] > 1.8) slack[i] = 1.8; else if (slack[i] < -1.8) slack[i] = -1.8;
+      return;
+    }
+  }
+  if (!low) slack[i] *= 0.985; // afloat, it springs back
 }

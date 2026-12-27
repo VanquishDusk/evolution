@@ -67,7 +67,7 @@ worker.onmessage = ({ data: m }) => {
   if (m.t === 'world') {
     worldInfo = m; renderer.setWorld(m.floor, m.vents);
     const v = m.vents[0]; cam.jump(v.x, v.y - 70, Math.max(cam.minZoom, Math.min(cam.w, cam.h * 1.5) / 420));
-  } else if (m.t === 'fields') renderer.setFields(m.data);
+  } else if (m.t === 'fields') renderer.setFields(m.data, m);
   else if (m.t === 'body') ui.body(m);
   else if (m.t === 'info') {
     ui.info(m);

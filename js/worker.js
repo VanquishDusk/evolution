@@ -1,6 +1,6 @@
 // Runs the world off the main thread, so the page stays smooth at any speed.
 import { World, ALIVE, DEAD } from './sim/world.js';
-import { GX, GY, TICKS_PER_SECOND } from './sim/config.js';
+import { GX, GY, MX, TICKS_PER_SECOND } from './sim/config.js';
 
 export const STRIDE = 36;
 const FRAME_MS = 30, INFO_MS = 250, FIELD_MS = 160, SLICE_MS = 22;
@@ -73,16 +73,23 @@ function sendFrame() {
 
 // Light and chemistry, squeezed into bytes for the graphics card.
 function sendFields() {
-  const e = world.env, N = GX * GY, out = new Uint8Array(N * 8);
+  const e = world.env, N = GX * GY, out = new Uint8Array(N * 8), low = new Uint8Array(MX * 4);
   const q = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255) | 0);
   for (let i = 0; i < N; i++) {
     let c = i;
     while (c >= GX && e.solid[c]) c -= GX; // rock borrows the water above it, so edges blend
     const a = i * 4, b = N * 4 + i * 4;
     out[a] = q(Math.sqrt(e.light[0][c])); out[a + 1] = q(Math.sqrt(e.light[1][c])); out[a + 2] = q(Math.sqrt(e.light[2][c])); out[a + 3] = q(e.temp[c] / 1.1);
-    out[b] = q(Math.sqrt(e.organic[c] / 3)); out[b + 1] = q(Math.sqrt(e.sulfide[c] / 12)); out[b + 2] = q(Math.sqrt(e.mineral[c] / 2)); out[b + 3] = 255;
+    out[b] = q(Math.sqrt(e.organic[c] / 3)); out[b + 1] = q(Math.sqrt(e.sulfide[c] / 12)); out[b + 2] = q(Math.sqrt(e.mineral[c] / 2)); out[b + 3] = q(Math.sqrt(e.oxygen[c] / 1.5));
   }
-  postMessage({ t: 'fields', epoch, data: out }, [out.buffer]);
+  // One row along the sea: food on the floor, ice overhead, iron near the top, and rust falling out.
+  for (let k = 0; k < MX; k++) {
+    const gx = (k * GX / MX) | 0, nx = (gx + (k & 1 ? 1 : GX - 1)) % GX, blend = (F) => F[gx] * 0.75 + F[nx] * 0.25;
+    let fe = 0, clash = 0, n = 0;
+    for (let c = gx; c < N && n < 30 && !e.solid[c]; c += GX) { fe += e.iron[c]; clash += Math.min(e.iron[c], e.oxygen[c]); n++; }
+    low[k * 4] = q(Math.sqrt(e.mat[k] / 12)); low[k * 4 + 1] = q(blend(e.ice)); low[k * 4 + 2] = q(fe / n / 1.2); low[k * 4 + 3] = q(clash / n * 12);
+  }
+  postMessage({ t: 'fields', epoch, data: out, low, air: e.air, rust: e.rust / e.water }, [out.buffer, low.buffer]);
 }
 
 function sendInfo() {
