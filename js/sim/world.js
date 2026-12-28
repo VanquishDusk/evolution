@@ -43,6 +43,7 @@ export class World {
     this.head = new Int32Array(BX * BY); this.link = I32();
     this.milestones = [];
     this.seen = new Set();
+    this.onEat = null;
     this.log = [];         // species events since last read
     this.mutating = options.mutating !== false;
     this.ancestor = options.genome || firstGenome(this.rng);
@@ -181,6 +182,7 @@ export class World {
     if (prey > reach * P.biteSize || this.gut[i] > m * 0.4 || this.dna[i] === this.dna[j]) return false; // clones know their own coat
     const air = this.env.oxygen[((this.y[i] / CELL) | 0) * GX + Math.min(GX - 1, (this.x[i] / CELL) | 0)]; // hunting is hard work without oxygen
     if (this.rng() > this.mouth[i] * P.biteChance * (0.2 + 1.1 * air / (air + P.oxygenHalf)) * (1 - 0.7 * this.wall[j])) return false;
+    this.onEat?.(i, j); // lets the documentary see it; nothing here depends on it
     removeCell(this, j);
     this.gut[i] += this.m[j] + this.b[j] + this.n[j] + this.gut[j];
     this.E[i] = Math.min(this.storeCap[i] * m, this.E[i] + this.E[j] * 0.5);

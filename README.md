@@ -17,6 +17,7 @@ npm start          # http://localhost:8080
 - **Drag** to look around, **scroll or pinch** to zoom, **tap a cell** to follow it, read its DNA and see the body it belongs to, with its nerve signals live.
 - **1× / 4× / 16× / Max** set the speed. 1× is for watching lives, 16× and Max are for watching evolution.
 - **View** shows what the cells are dealing with: light, dead matter, minerals, sulfide, heat, oxygen.
+- **Documentary** (or D) hands the camera to a director. It looks for hunts, births, last survivors, new species, firsts and fossils, films them at normal speed with a caption, and skips ahead in between. 200 days take about 15 minutes. Drag or zoom to take the camera back, N for the next scene, Escape to leave.
 - **Family tree** (or T) shows every named species as a band through time, as thick as its population, with ice ages, oxygen and mass extinctions on the same clock. Tap one to trace it back to the first cell.
 - **Tap a fossil** in the rock to see what it was and what became of its kind.
 - **New world** takes a seed. The same seed always replays the same history.
@@ -45,6 +46,8 @@ npm start          # http://localhost:8080
 **Muscles and nerves.** Muscle bends the joint between two cells. Nerve signals pass from cell to cell with a delay, which sets the rhythm of the stroke, and link the senses to steering. No swimming motion is programmed in: the pull of the water on every cell is added up each tick, and the body goes where that takes it. As in real water at this scale, a body with a single joint gets nowhere, and a longer one can travel.
 
 **Fossils.** Now and then mud slumps over a stretch of sea floor and buries whatever lies there. The remains rot and feed the bottom, but some leave a print, more often if they had tough walls, were large, or lay in water with little oxygen. The layers of rock are the world's real history, newest on top: red where iron rusted out of the sea, pale rubble from ice ages, dark where much was buried. The whole history is always squeezed to fit, so layers thin as time goes on.
+
+**The documentary** only watches. It reads the simulation to choose scenes, and every caption reports something that was measured or that just happened. A test checks that a filmed world and an unfilmed one end up identical.
 
 **The first cell** lives on vent sulfide. It cannot use light, swim, hunt, stick together or sense anything.
 
@@ -86,6 +89,7 @@ What appears differs from world to world. Six worlds (seeds 1, 2, 4, 5, 6, 7) we
 | `js/render.js`, `js/shaders.js` | drawing |
 | `js/ui.js`, `js/main.js` | panels and controls |
 | `js/tree.js` | the family tree |
+| `js/director.js`, `js/film.js` | the documentary: choosing scenes, and filming them |
 | `js/sim/record.js` | the diary behind the tree, the rock layers and the fossils |
 | `tools/` | local server, text-only runs, experiments |
 | `tests/` | `npm test` |

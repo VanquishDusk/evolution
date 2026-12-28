@@ -117,10 +117,10 @@ export class Renderer {
   }
 
   /** view: { cam, frame, time, day, mode, selected, species } */
-  draw({ cam, frame, time, day, mode, selected, species, fossil = -1 }) {
+  draw({ cam, frame, time, day, mode, selected, species, fossil = -1, stars = null }) {
     const gl = this.gl;
     if (!this.ready || !this.vents) return;
-    this.collect(cam, frame, day, selected, species, mode); this.collectFossils(cam, fossil);
+    this.collect(cam, frame, day, selected, species, mode, stars); this.collectFossils(cam, fossil);
     const vw = this.canvas.width, vh = this.canvas.height, z = cam.zoom * this.ratio;
     gl.viewport(0, 0, vw, vh); gl.disable(gl.BLEND);
     const use = (prog) => { gl.useProgram(prog.p); gl.uniform2f(prog.u.uView, vw, vh); gl.uniform3f(prog.u.uCam, cam.x, cam.y, z); if (prog.u.uTime) gl.uniform1f(prog.u.uTime, time); return prog.u; };
@@ -154,7 +154,7 @@ export class Renderer {
     return Math.min(1.12, 0.60 + 0.55 * Math.sqrt(v) * (0.35 + 0.65 * day) + 0.22 * hot);
   }
 
-  collect(cam, frame, day, selected, species, mode) {
+  collect(cam, frame, day, selected, species, mode, stars) {
     const { cells, tails, joins, where } = this;
     cells.n = tails.n = joins.n = 0;
     if (!frame) return;
@@ -168,7 +168,7 @@ export class Renderer {
       const dx = Camera.wrap(px[i] - cam.x), y = py[i];
       if (dx > hw || dx < -hw || y < cam.y - hh || y > cam.y + hh) continue;
       const x = cam.x + dx, r = f[o + 6], el = f[o + 7], a = pa[i], id = i32[o], seed = ((id * 0.6180339887) % 1);
-      const mark = id === selected ? 2 : !focus || i32[o + 2] === species ? 1 : 0;
+      const mark = id === selected || stars?.has(id) ? 2 : !focus || i32[o + 2] === species ? 1 : 0;
       const light = this.brightness(px[i], y, day), d = cells.data, k = cells.n++ * CELL_F;
       d[k] = x; d[k + 1] = y; d[k + 2] = a; d[k + 3] = r;
       d[k + 4] = el; d[k + 5] = dead ? 0 : f[o + 12]; d[k + 6] = f[o + 11]; d[k + 7] = seed;

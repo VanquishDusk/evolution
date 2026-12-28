@@ -16,11 +16,11 @@ export class Camera {
   }
 
   /** Ease toward the target; the world wraps, so always take the short way round. */
-  update(dt) {
-    const k = 1 - Math.exp(-dt * 9);
+  update(dt, glide = 9, zoomGlide = glide) {
+    const k = 1 - Math.exp(-dt * glide), kz = 1 - Math.exp(-dt * zoomGlide);
     this.clamp();
     this.x += Camera.wrap(this.tx - this.x) * k; this.y += (this.ty - this.y) * k;
-    this.zoom *= Math.pow(this.tz / this.zoom, k);
+    this.zoom *= Math.pow(this.tz / this.zoom, kz);
   }
 
   jump(x, y, zoom) { this.x = this.tx = x; this.y = this.ty = y; this.zoom = this.tz = zoom; this.clamp(); this.y = this.ty; this.zoom = this.tz; }

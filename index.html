@@ -46,10 +46,20 @@
     </select>
   </label>
   <button id="fit"><span class="long">Whole </span>ocean</button>
+  <button id="film-open"><svg viewBox="0 0 16 16"><path d="M2 4.5h8.5v7H2zM10.5 7.2L14 5v6l-3.5-2.2"/></svg><span class="long">Documentary</span><span class="short">Film</span></button>
   <button id="tree-open"><span class="long">Family </span>tree</button>
   <button id="fresh">New<span class="long"> world</span></button>
   <button id="panel-open">Details</button>
 </div>
+
+<section id="film" aria-label="Documentary" hidden>
+  <div id="film-fade"></div>
+  <div id="film-cap" hidden><h2></h2><p class="latin"></p><p class="say"></p></div>
+  <div id="film-bar">
+    <button id="film-play" class="icon" aria-label="Pause"><svg viewBox="0 0 16 16"><path class="pause" d="M5 3v10M11 3v10"/><path class="go" d="M4.5 2.8v10.4L13 8z"/></svg></button>
+    <button id="film-next">Next scene</button><button id="film-look">Look closer</button><button id="film-leave">Leave</button>
+  </div>
+</section>
 
 <section id="tree" role="dialog" aria-modal="true" aria-label="Family tree" hidden>
   <header>

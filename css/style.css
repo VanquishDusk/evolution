@@ -14,7 +14,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #03090c; col
 #sea.drag { cursor: grabbing; }
 button, select, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0 12px; min-height: 36px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
-button:hover { background: var(--raise); }
+@media (hover: hover) { button:hover { background: var(--raise); } }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 #status { position: fixed; top: max(14px, env(safe-area-inset-top)); left: var(--edge); pointer-events: none; text-shadow: 0 1px 6px rgba(0, 0, 0, .75), 0 0 2px rgba(0, 0, 0, .6); }
@@ -25,7 +25,9 @@ button:hover { background: var(--raise); }
 #fit, #tree-open { display: block; } #fit::first-letter, #tree-open::first-letter { text-transform: uppercase; }
 .icon { width: 40px; padding: 0; display: grid; place-items: center; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#play .go { display: none; fill: currentColor; stroke-width: 1; } #play.off .go { display: block; } #play.off .pause { display: none; }
+.icon .go { display: none; fill: currentColor; stroke-width: 1; } .icon.off .go { display: block; } .icon.off .pause { display: none; }
+.short { display: none; }
+#film-open { display: flex; align-items: center; gap: 7px; }
 .seg { display: flex; background: var(--raise); border-radius: 9px; padding: 2px; }
 .seg button { min-height: 32px; padding: 0 11px; border-radius: 7px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: #0b1a1c; font-weight: 600; }
@@ -111,6 +113,19 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
 .wide { width: 100%; margin-top: 14px; } .print { width: 100%; height: 150px; background: #3b342b; margin: 6px 0 10px; display: block; }
 #tree-tip { position: fixed; pointer-events: none; background: #11282b; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; z-index: 6; white-space: nowrap; font-variant-numeric: tabular-nums; } #tree-tip em { font: italic 14px var(--latin); }
 
+#film { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+#film-fade { position: absolute; inset: 0; background: #03090c; opacity: 0; transition: opacity .3s; } #film-fade.dark { opacity: 1; }
+#film::before { content: ""; position: absolute; inset: auto 0 0; height: 300px; background: linear-gradient(transparent, rgba(2, 8, 10, .8)); }
+#film-cap { position: absolute; left: max(32px, env(safe-area-inset-left)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 66px); max-width: min(620px, calc(100vw - 64px)); text-shadow: 0 1px 8px rgba(0, 0, 0, .7); }
+#film-cap h2 { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -.015em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+#film-cap p { margin: 6px 0 0; font-size: 18px; line-height: 1.4; } #film-cap .latin { margin-top: 3px; font-size: 20px; color: var(--focus); }
+#film-cap.in { animation: caption .55s ease-out; } @keyframes caption { from { opacity: 0; transform: translateY(8px); } }
+#film-cap.skip .say { color: var(--ink-2); }
+#film-bar { position: absolute; left: calc(max(32px, env(safe-area-inset-left)) - 6px); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; gap: 4px; padding: 5px; background: var(--glass); border: 1px solid var(--line); border-radius: 13px; pointer-events: auto; transition: opacity .4s; }
+.idle #film-bar { opacity: 0; } .idle #film-bar:focus-within:has(:focus-visible) { opacity: 1; } .idle #sea { cursor: none; }
+.filming #bar, .filming #panel, .filming #note { display: none; }
+@media (prefers-reduced-motion: reduce) { #film-cap.in { animation: none; } }
+
 #note { position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 16px; width: max-content; max-width: min(520px, calc(100vw - 24px)); }
 #note p { margin: 0; } #note button { background: var(--ink); color: #0b1a1c; font-weight: 600; flex: none; }
 
@@ -120,13 +135,15 @@ dialog h2 { margin: 0 0 6px; font-size: 18px; } dialog p { margin: 0 0 14px; col
 dialog input { width: 100%; margin-top: 4px; min-height: 42px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); border-radius: 9px; padding: 0 12px; font-size: 16px; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 6px; margin-top: 16px; } .row span { flex: 1; } .row .main { background: var(--ink); color: #0b1a1c; font-weight: 600; }
 
+@media (max-width: 960px) { .long { display: none; } .short { display: inline; } .pick span { display: none; } }
 @media (max-width: 760px) {
   button { min-height: 42px; } .seg button { min-height: 38px; padding: 0 10px; }
   #bar { left: 10px; right: 10px; transform: none; justify-content: space-between; flex-wrap: wrap; row-gap: 2px; }
-  .pick span { display: none; } .pick { padding-left: 0; } #bar button:not(.icon) { padding: 0 9px; } select { font-size: 16px; min-height: 42px; }
+  .pick span { display: none; } .pick { padding-left: 0; } #bar button:not(.icon) { padding: 0 9px; } select { font-size: 16px; min-height: 42px; } #view { width: 98px; }
   #panel { left: 10px; right: 10px; width: auto; top: auto; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 106px); max-height: 46vh; }
   #note { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 108px); width: calc(100vw - 20px); justify-content: space-between; }
-  .long { display: none; } #status .small { flex-wrap: wrap; gap: 0 14px; right: 14px; } #status span { white-space: nowrap; }
+  .long { display: none; } .short { display: inline; } #status .small { flex-wrap: wrap; gap: 0 14px; right: 14px; } #status span { white-space: nowrap; }
   #tree header { flex-wrap: wrap; gap: 8px; } #tree header > div:first-child { flex: 1 1 70%; } #tree header .seg { order: 3; } #tree-card { grid-template-columns: 72px 1fr; gap: 12px; max-height: 46vh; overflow-y: auto; } #tree-card .portrait { width: 72px; height: 72px; }
+  #film-cap { left: 18px; max-width: calc(100vw - 36px); } #film-cap h2 { font-size: 26px; } #film-cap p { font-size: 16.5px; } #film-cap .latin { font-size: 18px; } #film-bar { left: 12px; }
   #panel-open { display: block; } body:not(.closed) #note { display: none; }
 }

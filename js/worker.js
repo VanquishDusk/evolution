@@ -1,5 +1,6 @@
 // Runs the world off the main thread, so the page stays smooth at any speed.
 import { World, ALIVE, DEAD } from './sim/world.js';
+import { Director } from './director.js';
 import { GX, GY, MX, TICKS_PER_SECOND } from './sim/config.js';
 
 export const STRIDE = 36;
@@ -7,16 +8,18 @@ const FRAME_MS = 30, INFO_MS = 250, FIELD_MS = 160, SLICE_MS = 22;
 
 let world = null, speed = 1, last = 0, owed = 0, selected = -1, epoch = 0;
 let buffers = [], lastFrame = 0, lastFrameTick = -1, lastInfo = 0, lastFields = 0, lastBody = 0, force = false;
-let rateTicks = 0, rateAt = 0, rate = 0, nextSample = 0, treeOpen = false, lastTree = 0, lastRock = 0, fossil = -1, sentFossils = '';
+let rateTicks = 0, rateAt = 0, rate = 0, nextSample = 0, treeOpen = false, lastTree = 0, lastRock = 0, fossil = -1, sentFossils = '', filming = false, film = null;
 
 self.onmessage = ({ data }) => {
   if (data.t === 'start') {
     world = new World(data.seed);
     epoch = data.epoch; selected = -1; owed = 0; lastFrameTick = -1; nextSample = 0; force = true; last = performance.now();
     postMessage({ t: 'world', epoch, seed: data.seed, floor: world.env.floor, vents: world.env.vents.map(({ x, y, power }) => ({ x, y, power })) });
-    lastInfo = lastFields = lastTree = lastRock = 0; fossil = -1; sentFossils = '';
+    lastInfo = lastFields = lastTree = lastRock = 0; fossil = -1; sentFossils = ''; film = filming ? new Director(world) : null;
   } else if (data.t === 'speed') { speed = data.v; owed = 0; }
   else if (data.t === 'buffer') buffers.push(data.buffer);
+  else if (data.t === 'film') { film?.stop(); filming = data.on; film = filming && world ? new Director(world) : null; owed = 0; }
+  else if (data.t === 'next') film?.next();
   else if (data.t === 'tree') { treeOpen = data.on; lastTree = 0; }
   else if (data.t === 'fossil') { fossil = data.id; if (fossil >= 0) sendFossil(); }
   else if (data.t === 'select') { selected = data.id; force = true; lastInfo = 0; }
@@ -25,12 +28,17 @@ self.onmessage = ({ data }) => {
 function loop() {
   const now = performance.now();
   if (world) {
-    const end = now + SLICE_MS;
-    if (speed === Infinity) {
+    const end = now + SLICE_MS, pace = film && speed > 0 ? film.speed : speed; // while filming, the documentary sets the pace
+    if (pace === Infinity) {
       do { world.step(); rateTicks++; } while (performance.now() < end);
-    } else if (speed > 0) {
-      owed = Math.min(owed + ((now - last) / 1000) * TICKS_PER_SECOND * speed, 4 * speed + 4);
+    } else if (pace > 0) {
+      owed = Math.min(owed + ((now - last) / 1000) * TICKS_PER_SECOND * pace, 4 * pace + 4);
       while (owed >= 1 && performance.now() < end) { world.step(); rateTicks++; owed--; }
+    }
+    if (film && speed > 0 && !film.over) {
+      const scene = film.update(Math.min(0.2, (now - last) / 1000));
+      if (scene) postMessage({ t: 'scene', epoch, ...scene });
+      if (film.over) postMessage({ t: 'over', epoch });
     }
     if (now - rateAt > 1000) { rate = (rateTicks * 1000) / (now - rateAt); rateTicks = 0; rateAt = now; }
     if (now - lastFields > FIELD_MS && (speed > 0 || !lastFields)) { sendFields(); lastFields = now; }

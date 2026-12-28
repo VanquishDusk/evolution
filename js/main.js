@@ -2,6 +2,7 @@ import { Camera } from './camera.js';
 import { Renderer } from './render.js';
 import { Panels } from './ui.js';
 import { Tree } from './tree.js';
+import { Film } from './film.js';
 import { MAX_CELLS, W, H } from './sim/config.js';
 
 const STRIDE = 36; // must match js/worker.js
@@ -47,6 +48,25 @@ const tree = new Tree({
   fossil(id) { dig(id, true); },
 });
 
+const film = new Film(cam, renderer, {
+  filming(on) {
+    if (on) { $('#note').hidden = true; select(-1); dig(-1); focus = ui.focus = -1; }
+    worker.postMessage({ t: 'film', on }); if (on) setSpeed(1); else { speed = 1; setSpeed(); }
+    if (!on && ended) extinct();
+  },
+  next() { if (paused) setSpeed(1); worker.postMessage({ t: 'next' }); },
+  pause() { paused = !paused; setSpeed(); },
+  inspect(id) { ui.show('cell'); select(id); },
+  fossil(id) { dig(id, true); },
+});
+/** Any move of your own hands you the camera. */
+function takeOver() {
+  if (!film.live) return;
+  film.stop(); note('You have the camera now.', 'Back to the documentary', () => film.start());
+  const n = $('#note').querySelector('p').textContent; setTimeout(() => { if ($('#note').querySelector('p').textContent === n) $('#note').hidden = true; }, 7000);
+}
+const extinct = () => note('Life has gone extinct in this world.', 'New world', () => start(randomSeed()));
+
 /** Look at a fossil, or put it back with -1. */
 function dig(id, fly = false) {
   fossil = id; digging = id >= 0;
@@ -57,7 +77,7 @@ function dig(id, fly = false) {
 }
 
 function start(seed) {
-  epoch++; frame = null; ended = false; slotId.fill(0); dig(-1); select(-1); focus = -1; ui.reset(); tree.reset(); renderer.ready = false;
+  epoch++; frame = null; film.scene = null; ended = false; slotId.fill(0); dig(-1); select(-1); focus = -1; ui.reset(); tree.reset(); renderer.ready = false;
   history.replaceState(null, '', `?seed=${seed}`);
   worker.postMessage({ t: 'start', seed, epoch });
 }
@@ -65,7 +85,7 @@ function start(seed) {
 function setSpeed(v) {
   if (v !== undefined) { speed = v; paused = false; }
   worker.postMessage({ t: 'speed', v: paused ? 0 : speed });
-  $('#play').classList.toggle('off', paused); $('#play').setAttribute('aria-label', paused ? 'Play' : 'Pause');
+  film.paused(paused); $('#play').classList.toggle('off', paused); $('#play').setAttribute('aria-label', paused ? 'Play' : 'Pause');
   for (const b of document.querySelectorAll('[data-speed]')) b.setAttribute('aria-pressed', !paused && (b.dataset.speed === 'max' ? Infinity : +b.dataset.speed) === speed);
 }
 
@@ -90,9 +110,11 @@ worker.onmessage = ({ data: m }) => {
   else if (m.t === 'tree') tree.update(m.data);
   else if (m.t === 'fossil') { if (m.id === fossil) { ui.fossil(m.info, digging); digging = false; if (!m.info) fossil = -1; } }
   else if (m.t === 'body') ui.body(m);
+  else if (m.t === 'scene') film.show(m);
+  else if (m.t === 'over') { if (film.live) start(randomSeed()); }
   else if (m.t === 'info') {
     ui.info(m);
-    if (m.census.pop === 0 && !ended) { ended = true; note('Life has gone extinct in this world.', 'New world', () => start(randomSeed())); }
+    if (m.census.pop === 0 && !ended) { ended = true; if (!film.live) extinct(); }
   }
 };
 
@@ -126,18 +148,19 @@ function tick(now) {
     blend(now);
     // Smoothing the daylight also averages out the flicker when days fly past.
     shownDay += (frame.day - shownDay) * (1 - Math.exp(-dt * 1.1));
-    if (cam.follow >= 0) for (let i = 0; i < frame.n; i++) if (frame.i32[i * STRIDE] === cam.follow) {
+    if (!film.live && cam.follow >= 0) for (let i = 0; i < frame.n; i++) if (frame.i32[i * STRIDE] === cam.follow) {
       if (frame.f[i * STRIDE + 11] < 0) { cam.follow = -1; break; }
       cam.goto(frame.px[i], frame.py[i], Math.max(cam.tz, 2)); break;
     }
   }
-  cam.lift = innerWidth <= 760 && !document.body.classList.contains('closed') ? cam.h - $('#panel').offsetTop : 0;
-  cam.update(dt);
+  let stars = null, print = fossil;
+  if (film.live) ({ stars = null, fossil: print = -1 } = film.update(dt, frame));
+  else { cam.lift = innerWidth <= 760 && !document.body.classList.contains('closed') ? cam.h - $('#panel').offsetTop : 0; cam.update(dt); }
   // If the graphics card struggles, draw at a lower resolution rather than stutter.
   slow = dt > 0.034 ? slow + 1 : Math.max(0, slow - 0.5);
   if (slow > 45 && renderer.scale > 0.5) { renderer.scale *= 0.8; slow = 0; }
   renderer.resize(cam.w, cam.h);
-  renderer.draw({ cam, frame, time: (now / 1000) % 3600, day: shownDay, mode, selected, species: focus, fossil });
+  renderer.draw({ cam, frame, time: (now / 1000) % 3600, day: shownDay, mode, selected, stars, species: focus, fossil: print });
   requestAnimationFrame(tick);
 }
 
@@ -149,6 +172,7 @@ canvas.onpointermove = (e) => {
   const dx = e.clientX - p[0], dy = e.clientY - p[1];
   moved += Math.abs(dx) + Math.abs(dy);
   p[0] = e.clientX; p[1] = e.clientY;
+  if (film.live) { if (moved > 6) takeOver(); else return; }
   if (touches.size === 1) { if (moved > 6) { cam.pan(dx, dy); ui.following(false); } return; }
   const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
   cam.pan(dx / 2, dy / 2); ui.following(false);
@@ -161,10 +185,10 @@ const lift = (e) => {
   if (e.type === 'pointerup' && moved <= 6 && !touches.size) pickAt(e.clientX, e.clientY);
 };
 canvas.onpointerup = lift; canvas.onpointercancel = lift;
-canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016))); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); takeOver(); cam.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016))); }, { passive: false });
 
 function pickAt(sx, sy) {
-  if (!frame) return;
+  if (!frame || film.live) return; // while filming, a tap only brings back the controls
   const [x, y] = cam.toWorld(sx, sy); let best = -1, bd = Infinity;
   for (let i = 0; i < frame.n; i++) {
     const o = i * STRIDE; if (frame.f[o + 11] < 0) continue;
@@ -181,6 +205,7 @@ $('#play').onclick = () => { paused = !paused; setSpeed(); };
 for (const b of document.querySelectorAll('[data-speed]')) b.onclick = () => setSpeed(b.dataset.speed === 'max' ? Infinity : +b.dataset.speed);
 $('#view').onchange = (e) => { mode = +e.target.value; };
 $('#fit').onclick = () => { cam.follow = -1; ui.following(false); cam.goto(cam.x, H / 2, cam.minZoom); };
+$('#film-open').onclick = (e) => { film.start(); if (!e.detail) $('#film-next').focus(); }; // opened from the keyboard: keep the focus on the controls
 $('#tree-open').onclick = () => tree.show(selected >= 0 ? ui.last?.selected?.kin ?? -1 : -1);
 $('#fresh').onclick = () => { $('#seed').value = randomSeed(); $('#new').returnValue = ''; $('#new').showModal(); };
 $('#dice').onclick = () => { $('#seed').value = randomSeed(); };
@@ -189,6 +214,13 @@ $('#new').onclose = () => { if ($('#new').returnValue === 'go') { $('#note').hid
 addEventListener('keydown', (e) => {
   if (tree.open || e.target.closest('input, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
   const step = 60, k = e.key;
+  if (film.live) {
+    if (k === 'Escape' || k === 'd') { film.stop(); return; }
+    if (k === 'n') { film.on.next(); return; }
+    if (k === ' ' && !e.target.closest('button')) { e.preventDefault(); film.on.pause(); return; }
+    if (!/^([1234+=t-]|Arrow.*)$/.test(k)) return;
+    takeOver();
+  } else if (k === 'd') { film.start(); return; }
   if (k === ' ' && !e.target.closest('button, summary')) { e.preventDefault(); $('#play').click(); }
   else if ('1234'.includes(k)) setSpeed([1, 4, 16, Infinity][+k - 1]);
   else if (k === '+' || k === '=') cam.zoomAt(cam.w / 2, cam.h / 2, 1.3); else if (k === '-') cam.zoomAt(cam.w / 2, cam.h / 2, 1 / 1.3);
@@ -204,5 +236,5 @@ for (let i = 0; i < 3; i++) { const b = new ArrayBuffer(400 * STRIDE * 4); worke
 const asked = parseInt(new URLSearchParams(location.search).get('seed'), 10);
 start(asked > 0 && asked < 1e9 ? asked : randomSeed());
 setSpeed(1);
-note('Everything here descends from one kind of cell. Tap any cell to read its DNA, or speed up time to watch life change.', 'Got it');
+note('Everything here descends from one kind of cell. Tap any cell to read its DNA, or start the documentary and let the camera find the action.', 'Got it');
 requestAnimationFrame(tick);
