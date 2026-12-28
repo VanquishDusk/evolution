@@ -7,7 +7,7 @@ import { Environment, FIELD_STEP } from './environment.js';
 import { phenotype, replicate, firstGenome, divergence, dnaString, KINDS, CHANNELS } from './genome.js';
 import { SpeciesBook } from './species.js';
 import { Record } from './record.js';
-import { MAX_BODY, attach, grown, moveBodies, travel, removeCell, budSite } from './bodies.js';
+import { MAX_BODY, attach, grown, moveBodies, spread, travel, removeCell, budSite } from './bodies.js';
 
 export const EMPTY = 0, ALIVE = 1, DEAD = 2;
 const F32 = () => new Float32Array(MAX_CELLS), I32 = () => new Int32Array(MAX_CELLS);
@@ -257,7 +257,7 @@ export class World {
       if (!B) this.touch[i] = y[i] + r[i] * 1.15 + 2 > matTop[gx] && y[i] + r[i] * 1.15 + 2 > env.floorAt(x[i]) ? 1 : 0;
       if (this.touch[i] && this.organic[i] > 0 && roomB - ate > 0) {
         // Digesting the floor through the skin: enzymes leak away from a lone cell, a spread-out body traps them.
-        const k = Math.min(MX - 1, (x[i] * MX / W) | 0), q = mat[k], trap = Math.min(1, 0.12 + 0.24 * (B ? this.pressed[i] : 0));
+        const k = Math.min(MX - 1, (x[i] * MX / W) | 0), q = mat[k], trap = 0.12 + 0.88 * (B ? B.seal : 0);
         const bite = Math.min(q * 0.2, roomB - ate, P.grazeRate * rate * this.organic[i] * trap * (r[i] / 5) * (work / mass) * q / (P.grazeHalf + q));
         mat[k] -= bite; b[i] += bite; ate += bite; this.grazed += bite;
       }
@@ -540,6 +540,7 @@ export class World {
     if (hunt >= n) this.mark('hunt', 'Predators', 'A lineage now lives by swallowing other cells');
     if (B.joined >= n * 2) this.mark('body', 'Bodies', 'Daughter cells now stay joined and live as one');
     if (B.flat >= n) this.mark('flat', 'Life lying flat', 'Soft bodies now rest on the sea floor');
+    if (B.sheet) this.mark('sheet', 'A wide, flat body', `${B.sheet} cells spread over the sea floor like a mat, the way Dickinsonia lived`);
     if (B.largest >= 40) this.mark('huge', 'A body of 40 cells', 'Bigger than anything a world without oxygen usually holds');
     if (B.largest >= 12) this.mark('large', 'A body of 12 cells', 'Grown from a single founder cell');
     if (B.mixed >= n) this.mark('mixed', 'Division of labour', 'Cells with the same DNA now do different jobs in one body');
@@ -560,13 +561,14 @@ export class World {
 
   /** Count what bodies are out there. */
   bodyCensus() {
-    const o = { flat: 0, bodies: 0, joined: 0, largest: 0, muscle: 0, nerve: 0, mixed: 0, forest: 0 };
+    const o = { flat: 0, bodies: 0, joined: 0, largest: 0, muscle: 0, nerve: 0, mixed: 0, forest: 0, sheet: 0 };
     for (const B of this.bodies) {
       const N = B.cells.length, a = this.body[B.cells[0]];
       o.bodies++; o.joined += N; if (N > o.largest) o.largest = N;
       let mus = 0, ner = 0, mix = false, down = 0;
       for (const i of B.cells) down += this.touch[i];
       if (N > 4 && down >= N * 0.7) o.flat += N;
+      if (N >= 12 && N > o.sheet && down >= N * 0.7) { const s = spread(this, B); if (s.wide > s.high * 4) o.sheet = N; }
       for (const i of B.cells) { const f = this.body[i]; if (Math.abs(f.muscleAmp) > 0.12) mus++; if (f.nerve > 0.01) ner++; if (f !== a && !mix) mix = this.species.distance(f.vec, a.vec) > 0.3; }
       if (N > 2 && mus > 1 && travel(B) > 0.05) o.muscle += N; if (N > 2 && ner > 1) o.nerve += N; if (mix) o.mixed += N; if (N > 2 && this.anchored[B.cells[0]]) o.forest += N;
     }

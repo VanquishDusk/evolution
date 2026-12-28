@@ -87,7 +87,8 @@ export const P = {
   // --- bodies -------------------------------------------------------------
   share: 0.2,            // how fast joined cells even out food and energy
   sideDrag: 3.5,         // sideways vs lengthwise drag: 2 for a round rod, more for flat ribbon-like swimmers
-  sag: 0.03,             // soft bodies drape over the sea floor this fast
+  slump: 10,             // how readily soft bodies spread out on the bottom; stiff cell walls resist it
+  cling: 0.12,           // the glue that holds cells together also sticks them to the ground
   tear: 0.004,           // chance per tick that an unglued joint tears
   muscleCost: 0.003,     // keeping muscle tense
   strokeCost: 0.025,     // work done against the water: rises with the square of how fast a joint bends
@@ -96,6 +97,7 @@ export const P = {
 
   grazeRate: 0.60,       // eating the sea-floor layer through the skin
   grazeHalf: 0.25,
+  leak: 22,              // digested food seeps out from under a body's edges over about this distance, so wide ones lose less
 
   // --- eating the living --------------------------------------------------
   biteSize: 0.6,        // a cell can only swallow prey (its whole body counted) lighter than this share of itself

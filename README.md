@@ -30,11 +30,11 @@ npm start          # http://localhost:8080
 
 **Energy and matter.** Nutrients are conserved exactly, going from water to cells to dead matter and back. Energy comes from light, from sulfide at the vents, or from eating dead matter. Light fades with depth, red first, and cells shade those below them.
 
-**Oxygen.** The first light-eaters need iron or sulfide from the water. A change in one gene lets a cell split water instead, which works anywhere there is light and gives off oxygen. At first the oxygen rusts the iron out of the sea; only then does it build up in the air. It harms cells without protection, but food burned with oxygen yields more energy, and hunting, big cells and strong glue all depend on it. It also makes ozone, which shields the surface from UV.
+**Oxygen.** The first light-eaters need iron or sulfide from the water. A change in one gene lets a cell split water instead, which works anywhere there is light and gives off oxygen. At first the oxygen rusts the iron out of the sea; only then does it build up in the air. It harms cells without protection, but food burned with oxygen yields more energy, and hunting, big cells and strong glue all depend on it. Without oxygen, glue is weak and large bodies tend to fall apart. It also makes ozone, which shields the surface from UV.
 
 **Climate.** Volcanoes add carbon dioxide and the weathering of rock removes it, faster when it is warm. Methane from life warms the young planet until oxygen destroys it. Ice reflects sunlight and cools things further, so the ocean can freeze almost completely, until carbon dioxide builds up and melts it. Ice also grinds rock into flour that feeds the sea in the thaw.
 
-**The sea floor.** Dead matter settles into a layer on the bottom. Cells touching it can feed on it through their skin, and soft bodies sag onto it.
+**The sea floor.** Dead matter settles into a layer on the bottom. Cells touching it can feed on it through their skin. A body of four or more cells slumps under its own weight, its glue sticks to the ground, and cells on top work their way down between those below, as they do in embryos. Stiff walls resist all of this. Food digested underneath leaks out at the edges, so a wide body keeps more of its meal than a narrow one. Together these make wide, flat animals like *Dickinsonia* possible. Nothing tells a body to be flat.
 
 **Movement.** At this scale there is no momentum, so a cell stops when it stops pushing. Swimmers steer as *E. coli* does, by turning less when things are improving.
 
@@ -52,17 +52,17 @@ npm start          # http://localhost:8080
 
 ## Is it really evolving?
 
-`node tools/experiment.js 100000 1 2 4 6` lets four worlds evolve, then races random survivors against the original cell with mutation off, in the water and at the spot where each survivor lives. Evolved cells won 39 of 40 races. The first cell against itself should score 50%; single control races scored 34 to 57%, so one race alone is noisy. World 4, the one that never discovered oxygen, improved least.
+`node tools/experiment.js 100000 1 2 4 6` lets four worlds evolve, then races random survivors against the original cell with mutation off, in the water and at the spot where each survivor lives. Evolved cells won 34 of 40 races. The first cell against itself should score 50%; single control races scored 31 to 64%, so one race alone is noisy. Worlds 1, 2 and 6 won all ten of theirs. World 4, which never learned to use light, won only 4 of 10, so it shows no clear improvement.
 
 Cells specialise. After only 40,000 ticks they were not clearly better than the first cell in a brand-new ocean, which is why the race is held at home.
 
 What appears differs from world to world. Six worlds (seeds 1, 2, 4, 5, 6, 7) were run for 180,000 ticks, or 200 days:
 
-- In five, oxygen reached the air, between day 47 and day 99. World 4 never got there.
-- Four of those five froze almost completely, 5 to 42 days later, and thawed again. World 6 had no ice age at all.
-- Four had at least one mass extinction. In world 2 it came six days after oxygen reached the air.
-- By the end, bodies held 73 to 97% of all cells, the largest having 13 to 56.
-- Soft bodies lying flat on the sea floor became common enough to be noted in five.
+- In five, oxygen reached the air, between day 78 and day 180. World 4 never got there.
+- Four froze almost completely (1, 2, 4 and 7) and thawed; world 1 had frozen over again by the end. Worlds 5 and 6 had milder ice ages.
+- Three had at least one mass extinction by the end.
+- By the end, bodies held 82 to 94% of all cells in the five worlds with oxygen, the largest having 13 to 62. In world 4 it was 33%.
+- All six evolved at least one wide, flat body of 12 or more cells, at least four times as wide as it was high, first seen between day 94 and day 182. The largest found had 30 cells, and the widest was about 200 units across. They come and go: even in the best world checked, one was present only about 6% of the time. Smaller flat bodies are common.
 
 ## What is simplified
 

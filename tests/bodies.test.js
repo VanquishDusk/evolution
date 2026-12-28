@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { World } from '../js/sim/world.js';
 import { makeRng } from '../js/sim/rng.js';
 import { firstGenome, readGenes, writeGene, phenotype } from '../js/sim/genome.js';
-import { moveBodies } from '../js/sim/bodies.js';
+import { moveBodies, spread } from '../js/sim/bodies.js';
 import { W, P } from '../js/sim/config.js';
 
 // Lab animals: the first cell plus a few hand-written genes. Never used in a real run.
@@ -68,4 +68,29 @@ test('a clone is never eaten by its own kind', () => {
   for (let i = 0; i < 60; i++) w.spawn(eater, phenotype(eater), 1000 + w.rng() * 80, 60 + w.rng() * 60, i % 2 ? 2 : 0.6, 0, -1);
   for (let t = 0; t < 1500; t++) w.step();
   assert.equal(w.eaten, 0);
+});
+
+test('a soft body settles into a wide sheet on the bottom, a stiff one does not, and links survive the reshuffling', () => {
+  const dna = add(firstGenome(rng), ['S', 5, [0.8, 0.6, h, h]], ['P', 4, [0.6, 0.6, 0.95, 0]]);
+  const settle = (stiff) => {
+    let ratio = 0, seen = 0;
+    for (const seed of [3, 5, 8]) {
+      const w = new World(seed, { populate: false, mutating: false, genome: dna }), f = phenotype(dna);
+      w.env.oxygen.fill(1); w.env.airO2 = P.airSize; w.env.temp0.fill(0.4); w.env.temp.fill(0.4); w.env.mineral.fill(0.6);
+      for (const x of [500, 1300, 2100]) w.spawn(dna, f, x, w.env.floorAt(x) - 8, f.divide * 0.8, 0, -1);
+      for (let t = 1; t <= 1400; t++) {
+        w.env.mat.fill(2); if (stiff) w.wall.fill(1);
+        w.step();
+        if (t < 600 || t % 40) continue;
+        for (const B of w.bodies) {
+          B.cells.forEach((c, k) => { assert.equal(w.bodyOf[c], B); assert.ok(k ? B.cells.indexOf(w.up[c]) < k && w.up[c] >= 0 : w.up[c] === -1, 'parents come before children'); assert.ok(Number.isFinite(w.x[c] + w.y[c] + w.ang[c])); });
+          if (B.cells.length >= 10) { const s = spread(w, B); ratio += s.wide / s.high; seen++; }
+        }
+      }
+    }
+    return { ratio: ratio / seen, seen };
+  };
+  const soft = settle(false), stiff = settle(true);
+  assert.ok(soft.seen > 20 && stiff.seen > 5, `soft ${soft.seen} stiff ${stiff.seen}`);
+  assert.ok(soft.ratio > 2 && soft.ratio > stiff.ratio * 1.3, `soft ${soft.ratio.toFixed(2)} stiff ${stiff.ratio.toFixed(2)}`);
 });

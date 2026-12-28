@@ -7,17 +7,32 @@
 // Movement solves the real force balance for tiny swimmers. Water resists sideways motion
 // of a thin body more than lengthwise motion, so a bending body only travels if its wave
 // actually pushes water; flapping back and forth in place gets it nowhere (Purcell's scallop).
-import { W, CELL, GX, P } from './config.js';
+import { W, CELL, GX, MAX_CELLS, P } from './config.js';
 
 export const MAX_BODY = 240;
+/** A clump smaller than this pulls itself round and rolls about; from here on, gravity and stickiness can spread it. */
+const SHEET = 4;
 const TAU = Math.PI * 2;
 
+/** Share of the food digested underneath a body that it keeps: diffusion out from under both edges of a sheet this wide. */
+export const sealed = (wide) => { const q = wide / (2 * P.leak); return q < 0.05 ? 0 : 1 - Math.tanh(q) / q; };
+
 export class Body {
-  constructor(cells) { this.cells = cells; this.px = 0; this.py = 0; this.turn = 0; this.speed = 0; this.vx = 0; this.vy = 0; this.mass = 0; this.phase = 0; this.fresh = true; this.count = 0; }
+  constructor(cells) { this.cells = cells; this.px = 0; this.py = 0; this.turn = 0; this.speed = 0; this.vx = 0; this.vy = 0; this.mass = 0; this.phase = 0; this.fresh = true; this.count = 0; this.down = 0; this.foot = 0; this.seal = 0; }
 }
 
 /** How fast a body gets anywhere, leaving out the wriggling. */
 export const travel = (B) => Math.hypot(B.vx, B.vy);
+
+/** How wide a body is, and how high it stands above the bottom. */
+export function spread(w, B) {
+  let lo = 0, hi = 0, high = 0;
+  for (const i of B.cells) {
+    let d = w.x[i] - w.x[B.cells[0]]; d -= W * Math.round(d / W);
+    lo = Math.min(lo, d - w.r[i]); hi = Math.max(hi, d + w.r[i]); high = Math.max(high, w.env.floorAt(w.x[i]) - w.y[i] + w.r[i]);
+  }
+  return { wide: hi - lo, high };
+}
 
 /** Where a parent's next bud would go: angle from its own back, and which side that is. */
 export function budSite(f, k) {
@@ -109,10 +124,45 @@ function feelNeighbours(w, B) {
   for (let a = 1; a < c.length; a++) for (let b = 0; b < a; b++) if (touching(w, c[a], c[b])) { w.pressed[c[a]]++; w.pressed[c[b]]++; }
 }
 
+/**
+ * Radial intercalation: in a soft body on the bottom, a cell resting on top of two joined cells can push
+ * in between them. Embryos spread their tissues this way, growing wider as they get thinner.
+ */
+function squeezeIn(w, B) {
+  const { y, r, up, young, kids, nursing, touch, wall, rng } = w, c = B.cells;
+  for (const i of [...c]) {
+    if (touch[i] || nursing[i] || young[i] || up[i] < 0 || rng() < wall[i]) continue;
+    // Its daughter, if it has just one, must be able to close the gap it leaves.
+    let next = -1, many = 0; for (const q of c) if (up[q] === i) { next = q; many++; }
+    if (many > 1 || (many && gap(w, next, up[i]) > (r[next] + r[up[i]]) * 1.6)) continue;
+    const mine = owner(w, i);
+    for (const q of c) {
+      const p = up[q];
+      if (p < 0 || q === i || p === i || young[q] || y[p] < y[i] + r[i] * 0.3 || y[q] < y[i] + r[i] * 0.3 || !touching(w, i, p) || !touching(w, i, q) || owner(w, q) !== mine) continue;
+      let above = p; while (above >= 0 && above !== i) above = up[above];
+      if (above === i) continue;                     // not into its own branch
+      if (many) up[next] = up[i];                    // parents keep count of what they have budded, so this never restarts growth
+      up[i] = p; up[q] = i; kids[i] = Math.max(1, kids[i]);
+      c.splice(c.indexOf(i), 1); c.splice(c.indexOf(q), 0, i);
+      break;
+    }
+  }
+}
+
 /** A body cell gained a daughter: if it is part of a young bud that is now big enough, let the bud go. */
 export function grown(w, i) {
   while (i >= 0 && !w.young[i]) i = w.up[i];
   if (i >= 0 && ++w.budCells[i] >= w.young[i]) sever(w, i);
+}
+
+/** Is there room for a cell of radius r at this spot, leaving two cells out of the count? */
+function free(w, B, x, y, r, a, b) {
+  if (B) for (const c of B.cells) {
+    if (c === a || c === b || w.up[c] === b && b >= 0) continue;
+    let dx = w.x[c] - x; dx -= W * Math.round(dx / W); const dy = w.y[c] - y, near = (w.r[c] + r) * 0.62;
+    if (dx * dx + dy * dy < near * near) return false;
+  }
+  return true;
 }
 
 /**
@@ -122,19 +172,22 @@ export function grown(w, i) {
 export function attach(w, i, j, young = 0) {
   const f = w.body[i], [angle, side] = young ? [w.rng() < 0.5 ? 1.35 : -1.35, 0] : budSite(f, w.kids[i]);
   let B = w.bodyOf[i];
-  const out = w.ang[i] + Math.PI + angle, len = (w.r[i] * Math.sqrt(w.elong[i]) + w.r[j] * Math.sqrt(w.elong[j])) * 0.86;
-  const x = w.x[i] + Math.cos(out) * len, y = w.y[i] + Math.sin(out) * len;
-  if (y < 2 || y > w.env.floorAt(x) - 1) return false;
-  if (B) for (const c of B.cells) {
-    if (c === i) continue;
-    let dx = w.x[c] - x; dx -= W * Math.round(dx / W);
-    if (Math.hypot(dx, w.y[c] - y) < (w.r[c] + w.r[j]) * 0.62) return false;
+  const straight = w.ang[i] + Math.PI + angle, len = (w.r[i] * Math.sqrt(w.elong[i]) + w.r[j] * Math.sqrt(w.elong[j])) * 0.86;
+  // Tissue spread over the bottom pushes out where there is room: if the spot is taken, the newborn slides round
+  // its parent. Anywhere else a crowded newborn sets off by itself, which is how most new lives begin.
+  const tries = !young && B && B.down && B.cells.length >= SHEET ? 9 : 1;
+  let out = straight, x = 0, y = 0, room = false;
+  for (let k = 0; k < tries && !room; k++) {
+    out = straight + (k & 1 ? 1 : -1) * ((k + 1) >> 1) * 0.42;
+    x = w.x[i] + Math.cos(out) * len; y = w.y[i] + Math.sin(out) * len;
+    room = y >= 2 && y <= w.env.floorAt(x) - 1 && free(w, B, x, y, w.r[j], i, -1);
   }
+  if (!room) return false;
   if (!B) { B = new Body([i]); B.phase = w.rng() * TAU; w.bodyOf[i] = B; w.up[i] = -1; w.bodies.add(B); }
-  B.cells.push(j); B.fresh = true; B.count = 0; w.slack[j] = 0;
+  B.cells.push(j); B.fresh = true; B.count = 0;
   w.bodyOf[j] = B; w.up[j] = i; w.kids[j] = 0; w.nursing[j] = 0; w.budCells[j] = 1; w.young[j] = young;
   if (young) w.nursing[i] = 1; else w.kids[i]++;
-  w.joint[j] = angle; w.bend[j] = 0; w.act[j] = 0; w.anchored[j] = 0;
+  w.joint[j] = angle; w.slack[j] = out - straight; w.bend[j] = 0; w.act[j] = 0; w.anchored[j] = 0;
   w.x[j] = x - W * Math.floor(x / W); w.y[j] = y; w.ang[j] = out - Math.PI;
   return side;
 }
@@ -156,7 +209,7 @@ export function moveBodies(w) {
     }
     B.mass = mass;
 
-    if (B.count-- <= 0) { feelNeighbours(w, B); B.count = 40; }
+    if (B.count-- <= 0) { if (B.down && N >= SHEET && !anchored[root]) squeezeIn(w, B); feelNeighbours(w, B); B.count = 20; }
 
     // Nerves: each cell answers its parent's signal after a delay, plus anything it senses.
     act[root] += (Math.tanh(1.4 * Math.sin((tick / fr.period) * TAU + B.phase) + fr.sense * drive[root]) - act[root]) / fr.lag;
@@ -165,9 +218,10 @@ export function moveBodies(w) {
       act[i] += (Math.tanh(f.couple * act[up[i]] + f.sense * drive[i]) - act[i]) / f.lag;
       const stroke = (f.muscleAmp * act[i] - bend[i]) * 0.35, price = P.strokeCost * stroke * stroke * m[i];
       if (price < E[i]) { bend[i] += stroke; E[i] -= price; }   // a starved muscle goes limp
-      drape(w, i, up[i]);
+      if (!B.down || N < SHEET) slack[i] *= 0.94;               // afloat, a soft body springs back to its own shape
     }
 
+    if (B.down && N >= SHEET && !anchored[root]) slump(w, B);
     // Remember the old shape, take the new one, and see how each cell moved.
     if (B.fresh) { pose(w, B); B.fresh = false; }
     for (let k = 0; k < N; k++) { const i = c[k]; w.ox[i] = lx[i]; w.oy[i] = ly[i]; }
@@ -181,9 +235,11 @@ export function moveBodies(w) {
       const gx = Math.min(GX - 1, (x[i] / CELL) | 0), g = ((y[i] / CELL) | 0) * GX + gx, still = Math.min(1, Math.max(0.05, (env.matTop[gx] - y[i]) / P.stillWater)), fx = env.fx[g] * still, fy = env.fy[g] * still;
       const vx = ux * ca - uy * sa - fx, vy = ux * sa + uy * ca - fy, h = ang[root] + la[i], ex = Math.cos(h), ey = Math.sin(h);
       // The bottom pushes back on whatever rests on it, which tips a leaning body over.
-      let prop = 0; if (touch[i]) { rest++; prop = Math.min(0.4, Math.max(0, y[i] - env.floorAt(x[i]) + r[i] * 0.95) * 0.12); }
+      // Glue pulls cells down onto it, so a sticky body peels off slowly and zips down flat.
+      const gap = env.floorAt(x[i]) - y[i] - r[i] * 0.7, cling = N >= SHEET ? stick(body[i].glue, gap, r[i]) : 0;
+      let prop = 0; if (touch[i]) { rest++; prop = Math.min(0.5, Math.max(0, y[i] - env.floorAt(x[i]) + r[i] * 0.95) * 0.12); }
       const c0 = r[i] * 0.2, along = c0 * sheltered, side = along * P.sideDrag, A = side + (along - side) * ex * ex, C = side + (along - side) * ey * ey, D = (along - side) * ex * ey;
-      const t = h + w.thrustAng[i], Fx = thrust[i] * row * c0 * Math.cos(t) - A * vx - D * vy, Fy = thrust[i] * row * c0 * Math.sin(t) + (fall[i] - prop) * c0 - D * vx - C * vy;
+      const t = h + w.thrustAng[i], Fx = thrust[i] * row * c0 * Math.cos(t) - A * vx - D * vy, Fy = thrust[i] * row * c0 * Math.sin(t) + (fall[i] + cling - prop) * c0 - D * vx - C * vy;
       motor += thrust[i] + Math.abs(bend[i]) * 0.2;
       a11 += A; a12 += D; a22 += C; a13 += -A * Y + D * X; a23 += -D * Y + C * X;
       a33 += X * (-D * Y + C * X) - Y * (-A * Y + D * X) + along * r[i] * r[i];
@@ -207,7 +263,7 @@ export function moveBodies(w) {
       B.turn *= 0.88; om += B.turn + (rng() - 0.5) * (rest ? 0.02 : 0.1) / N;
       ox += B.px / N; oy += B.py / N;            // shoves from neighbours, felt by the whole body
     }
-    B.px = B.py = 0;
+    B.px = B.py = 0; B.down = rest ? 12 : Math.max(0, B.down - 1);
     om = om > 1 ? 1 : om < -1 ? -1 : om;
     ang[root] += om;
     const X0 = x[root] + ox, Y0 = y[root] + oy, cb = Math.cos(ang[root]), sb = Math.sin(ang[root]);
@@ -221,14 +277,17 @@ export function moveBodies(w) {
     }
     if (anchored[root]) lift = Math.min(lift, 0);
     else if (lift > 0 && fr.grip && y[root] > env.floorAt(x[root]) - r[root] - 1.5) anchored[root] = 1;
-    const shift = sink > 0 ? sink : -Math.min(lift, 3);
+    // A soft body on the bottom gives way where it is touched; only a floating or rooted one moves as a whole.
+    const soft = B.down && N >= SHEET && !anchored[root], shift = sink > 0 ? sink : soft ? 0 : -Math.min(lift, 3);
     if (shift) for (let k = 0; k < N; k++) y[c[k]] += shift;
-    for (let k = 0; k < N; k++) { const i = c[k]; if (y[i] < 1) y[i] = 1; const fl = env.floorAt(x[i]); if (y[i] > fl - 0.5) y[i] = fl - 0.5; touch[i] = y[i] > fl - r[i] * 1.15 - 2 ? 1 : 0; }
+    let foot = 0;
+    for (let k = 0; k < N; k++) { const i = c[k]; if (y[i] < 1) y[i] = 1; const fl = env.floorAt(x[i]); const low = fl - (soft ? r[i] * 0.7 : 0.5); if (y[i] > low) y[i] = low; touch[i] = y[i] > fl - r[i] * 1.15 - 2 ? 1 : 0; if (touch[i]) foot += 1.7 * r[i]; }
+    B.foot = foot; B.seal = sealed(foot);
 
     // Weak glue tears. Tough, collagen-like glue takes oxygen to make. Cells pressed against others are held anyway.
     for (let k = N - 1; k > 0; k--) {
       const i = c[k], air = env.oxygen[((y[i] / CELL) | 0) * GX + Math.min(GX - 1, (x[i] / CELL) | 0)];
-      if (rng() < P.tear * Math.exp(-body[up[i]].glue * (45 + 130 * air / (air + 0.25)))) {
+      if (rng() < P.tear * Math.exp(-body[up[i]].glue * (25 + 150 * air / (air + 0.25)))) {
         if (N > 3 && c.some((o) => o !== i && o !== up[i] && up[o] !== i && touching(w, i, o) && owner(w, o) === owner(w, i))) continue;
         sever(w, i); break;
       }
@@ -236,20 +295,41 @@ export function moveBodies(w) {
   }
 }
 
-/** Soft bodies sag: a cell hanging off one that rests on the bottom slowly comes down beside it. */
-function drape(w, i, p) {
-  const { x, y, slack, env } = w;
-  const low = env.floorAt(x[p]) - y[p] < w.r[p] * 2.4;
-  if (low && w.fall[i] > 0) {
-    let dx = x[i] - x[p]; dx -= W * Math.round(dx / W);
-    const g = w.up[p]; let dg = 0; if (g >= 0) { dg = x[g] - x[p]; dg -= W * Math.round(dg / W); }
-    if (g < 0 || dg * dx < 0) { // never folded back under its own parent
-      const reach = (w.r[p] + w.r[i]) * 0.86, side = dx < 0 ? -1 : 1;
-      const aim = Math.atan2(env.floorAt(x[p] + side * reach) - w.r[i] * 0.85 - y[p], side * reach);
-      let q = aim - Math.atan2(y[i] - y[p], dx); q -= TAU * Math.round(q / TAU);
-      slack[i] += Math.max(-P.sag, Math.min(P.sag, q * 0.1)); if (slack[i] > 1.8) slack[i] = 1.8; else if (slack[i] < -1.8) slack[i] = -1.8;
-      return;
-    }
+const SX = new Float64Array(MAX_BODY + 8), SY = new Float64Array(MAX_BODY + 8), AT = new Int32Array(MAX_CELLS);
+
+/**
+ * A soft body lying on the bottom. Each cell sinks by its own weight and is drawn to the ground by its
+ * glue, while staying attached to its parent and never passing through its own body or the rock.
+ * Nothing here says "be flat": what comes out depends on how sticky, heavy, stiff and branched the body is.
+ */
+function slump(w, B) {
+  const { x, y, r, up, ang, elong, slack, joint, bend, fall, wall, body, env } = w, c = B.cells, N = c.length, x0 = x[c[0]];
+  for (let k = 0; k < N; k++) {
+    const i = c[k], d = x[i] - x0, gap = env.floorAt(x[i]) - y[i] - r[i] * 0.7; AT[i] = k;
+    SX[k] = d - W * Math.round(d / W); SY[k] = y[i] + P.slump * (1 - 0.9 * wall[i]) * (fall[i] + stick(body[i].glue, gap, r[i]));
   }
-  if (!low) slack[i] *= 0.985; // afloat, it springs back
+  for (let pass = 0; pass < 2; pass++) {
+    for (let k = 1; k < N; k++) for (let q = 0; q < k; q++) {
+      const i = c[k], j = c[q], near = (r[i] + r[j]) * 0.78, dx = SX[k] - SX[q], dy = SY[k] - SY[q];
+      if (up[i] === j || dx > near || dx < -near || dy > near || dy < -near) continue;
+      const d = Math.sqrt(dx * dx + dy * dy) || 0.01; if (d >= near) continue;
+      const f = (near - d) / d * 0.25; SX[k] += dx * f; SY[k] += dy * f; SX[q] -= dx * f; SY[q] -= dy * f;
+    }
+    for (let k = 1; k < N; k++) {
+      const i = c[k], q = AT[up[i]], p = c[q], len = (r[p] * Math.sqrt(elong[p]) + r[i] * Math.sqrt(elong[i])) * 0.86, dx = SX[k] - SX[q], dy = SY[k] - SY[q], d = Math.hypot(dx, dy) || 0.01, f = (d - len) / d * 0.5;
+      SX[k] -= dx * f; SY[k] -= dy * f; SX[q] += dx * f; SY[q] += dy * f;
+    }
+    for (let k = 0; k < N; k++) { const fl = env.floorAt(x0 + SX[k]) - r[c[k]] * 0.7; if (SY[k] > fl) SY[k] = fl; }
+  }
+  // Read the new shape back into the joints, so muscles go on working from here.
+  for (let k = 1; k < N; k++) {
+    const i = c[k], q = AT[up[i]], p = c[q], out = Math.atan2(SY[k] - SY[q], SX[k] - SX[q]);
+    let s = out - ang[p] - Math.PI - joint[i] - bend[i]; s -= TAU * Math.round(s / TAU);
+    slack[i] = s * (1 - 0.03 * wall[i]); ang[i] = out - Math.PI;
+  }
+  const X = x0 + SX[0]; x[c[0]] = X - W * Math.floor(X / W); y[c[0]] = SY[0];
+  pose(w, B);
 }
+
+/** How hard a cell's glue pulls it to ground this far below it. */
+const stick = (glue, gap, r) => (gap < r * 1.6 ? P.cling * Math.min(1, glue * 9) * (1 - Math.max(0, gap) / (r * 1.6)) : 0);
